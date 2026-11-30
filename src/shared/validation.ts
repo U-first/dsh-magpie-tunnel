@@ -4,9 +4,11 @@ import type {
   EdgeIpVersion,
   TunnelConfig,
   TunnelEngineId,
+  TunnelMode,
   TunnelProtocol,
 } from "./types.js";
 
+const VALID_MODES = new Set<TunnelMode>(["quick", "token", "named"]);
 const VALID_ENGINES = new Set<TunnelEngineId>(["cloudflared", "libcfd"]);
 const VALID_STRATEGIES = new Set<BinaryStrategy>(["auto", "managed", "system"]);
 const VALID_PROTOCOLS = new Set<TunnelProtocol>(["http2", "quic", "auto"]);
@@ -14,6 +16,8 @@ const VALID_IP_VERSIONS = new Set<EdgeIpVersion>(["auto", "4", "6"]);
 
 const HOSTNAME_RE =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+
+const TRYCLOUDFLARE_URL_RE = /https:\/\/([a-z0-9-]+\.trycloudflare\.com)\b/i;
 
 /**
  * Normalizes a user-entered hostname (strips scheme, path, port, whitespace).
@@ -27,9 +31,21 @@ export function normalizeHostname(raw: string): string {
 }
 
 /**
+ * Extracts a TryCloudflare quick tunnel URL from a cloudflared stdout/stderr log line.
+ */
+export function extractTryCloudflareUrl(line: string): string | null {
+  if (!line) return null;
+  const match = line.match(TRYCLOUDFLARE_URL_RE);
+  if (!match?.[1]) return null;
+  return `https://${match[1].toLowerCase()}`;
+}
+
+/**
  * Normalizes a local origin URL (must be http:// or https://).
  */
-export function normalizeOriginUrl(raw: string): { ok: true; value: string } | { ok: false; error: string } {
+export function normalizeOriginUrl(
+  raw: string,
+): { ok: true; value: string } | { ok: false; error: string } {
   const trimmed = raw.trim();
   if (!trimmed) {
     return { ok: false, error: "originUrl cannot be empty" };
@@ -62,6 +78,8 @@ export type ValidationResult =
 
 /**
  * Validates and merges a partial configuration update onto a base TunnelConfig.
+ * Note on `tunnelToken`: an empty string preserves the existing persisted token unless
+ * `clearTunnelToken: true` is explicitly passed.
  */
 export function validateConfigPatch(
   input: unknown,
@@ -74,6 +92,14 @@ export function validateConfigPatch(
   const patch = input as Record<string, unknown>;
   const next: TunnelConfig = { ...base };
   const errors: string[] = [];
+
+  if ("tunnelMode" in patch && patch.tunnelMode !== undefined) {
+    if (typeof patch.tunnelMode === "string" && VALID_MODES.has(patch.tunnelMode as TunnelMode)) {
+      next.tunnelMode = patch.tunnelMode as TunnelMode;
+    } else {
+      errors.push(`Invalid tunnelMode: ${String(patch.tunnelMode)}`);
+    }
+  }
 
   if ("engine" in patch && patch.engine !== undefined) {
     if (typeof patch.engine === "string" && VALID_ENGINES.has(patch.engine as TunnelEngineId)) {
@@ -94,6 +120,14 @@ export function validateConfigPatch(
     }
   }
 
+  if ("autoInstallBinary" in patch && patch.autoInstallBinary !== undefined) {
+    if (typeof patch.autoInstallBinary === "boolean") {
+      next.autoInstallBinary = patch.autoInstallBinary;
+    } else {
+      errors.push("autoInstallBinary must be a boolean");
+    }
+  }
+
   if ("customBinaryPath" in patch && patch.customBinaryPath !== undefined) {
     if (typeof patch.customBinaryPath === "string") {
       next.customBinaryPath = patch.customBinaryPath.trim();
@@ -107,6 +141,46 @@ export function validateConfigPatch(
       next.libcfdBinaryPath = patch.libcfdBinaryPath.trim();
     } else {
       errors.push("libcfdBinaryPath must be a string");
+    }
+  }
+
+  if ("libcfdReleaseUrl" in patch && patch.libcfdReleaseUrl !== undefined) {
+    if (typeof patch.libcfdReleaseUrl === "string") {
+      const cleaned = patch.libcfdReleaseUrl.trim();
+      if (!cleaned) {
+        next.libcfdReleaseUrl = "";
+      } else {
+        try {
+          const parsed = new URL(cleaned);
+          if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+            errors.push("libcfdReleaseUrl must use http:// or https://");
+          } else {
+            next.libcfdReleaseUrl = cleaned;
+          }
+        } catch {
+          errors.push(`Invalid libcfdReleaseUrl: ${cleaned}`);
+        }
+      }
+    } else {
+      errors.push("libcfdReleaseUrl must be a string");
+    }
+  }
+
+  if (patch.clearTunnelToken === true) {
+    next.tunnelToken = "";
+  } else if ("tunnelToken" in patch && patch.tunnelToken !== undefined) {
+    if (typeof patch.tunnelToken === "string") {
+      const cleaned = patch.tunnelToken.trim();
+      if (cleaned) {
+        if (/\s/.test(cleaned)) {
+          errors.push("tunnelToken must not contain whitespace or line breaks");
+        } else {
+          next.tunnelToken = cleaned;
+        }
+      }
+      // Empty string intentionally preserves existing persisted token (masked in API responses).
+    } else {
+      errors.push("tunnelToken must be a string");
     }
   }
 
@@ -235,17 +309,29 @@ export function validateConfigPatch(
 }
 
 /**
- * Checks whether all required fields needed to start the tunnel are populated.
+ * Checks whether all required fields needed to start the tunnel are populated
+ * for the currently active `tunnelMode`.
  */
 export function checkConfigCompleteness(config: TunnelConfig): {
   complete: boolean;
   missing: string[];
 } {
   const missing: string[] = [];
-  if (!config.tunnelId.trim()) missing.push("tunnelId");
-  if (!config.credentialsFile.trim()) missing.push("credentialsFile");
-  if (!config.hostname.trim() || !isValidHostname(config.hostname)) missing.push("hostname");
-  if (!config.originUrl.trim()) missing.push("originUrl");
+  if (!config.originUrl.trim()) {
+    missing.push("originUrl");
+  }
+
+  if (config.tunnelMode === "token") {
+    if (!config.tunnelToken.trim()) {
+      missing.push("tunnelToken");
+    }
+  } else if (config.tunnelMode === "named") {
+    if (!config.tunnelId.trim()) missing.push("tunnelId");
+    if (!config.credentialsFile.trim()) missing.push("credentialsFile");
+    if (!config.hostname.trim() || !isValidHostname(config.hostname)) missing.push("hostname");
+  }
+  // `quick` mode requires only `originUrl` (which already defaults to http://127.0.0.1:3425).
+
   return {
     complete: missing.length === 0,
     missing,

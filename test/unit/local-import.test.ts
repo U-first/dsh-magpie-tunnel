@@ -42,7 +42,7 @@ ingress:
     });
   });
 
-  it("discovers ~/.cloudflared/config.yml and infers missing credentials-file", async () => {
+  it("discovers ~/.cloudflared/config.yml and sets tunnelMode='named'", async () => {
     const cfDir = path.join(tmpHome, ".cloudflared");
     await mkdir(cfDir, { recursive: true });
     const credsPath = path.join(cfDir, "11111111-2222-3333-4444-555555555555.json");
@@ -66,6 +66,7 @@ ingress:
 
     const res = await importLocalCloudflaredConfig({ homeDir: tmpHome });
     expect(res.found).toBe(true);
+    expect(res.detected.tunnelMode).toBe("named");
     expect(res.detected.tunnelId).toBe("11111111-2222-3333-4444-555555555555");
     expect(res.detected.credentialsFile).toBe(credsPath);
     expect(res.detected.hostname).toBe("api.example.dev");
@@ -84,6 +85,7 @@ ingress:
 
     const res = await importLocalCloudflaredConfig({ homeDir: tmpHome });
     expect(res.found).toBe(true);
+    expect(res.detected.tunnelMode).toBe("named");
     expect(res.detected.tunnelId).toBe("abc-tunnel");
     expect(res.detected.credentialsFile).toBe(credsPath);
     expect(res.warnings.length).toBeGreaterThan(0);

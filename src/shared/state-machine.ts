@@ -6,12 +6,13 @@ import type { TunnelPhase } from "./types.js";
  */
 export const ALLOWED_TRANSITIONS: Readonly<Record<TunnelPhase, readonly TunnelPhase[]>> =
   Object.freeze({
-    stopped: ["checking", "stopped"],
+    stopped: ["installing", "checking", "stopped"],
+    installing: ["checking", "stopping", "error", "stopped"],
     checking: ["starting", "stopping", "error", "stopped"],
     starting: ["running", "stopping", "error", "stopped"],
     running: ["stopping", "error"],
     stopping: ["stopped", "error"],
-    error: ["checking", "stopping", "stopped"],
+    error: ["installing", "checking", "stopping", "stopped"],
   });
 
 export function canTransition(from: TunnelPhase, to: TunnelPhase): boolean {
@@ -26,9 +27,19 @@ export function assertTransition(from: TunnelPhase, to: TunnelPhase): TunnelPhas
 }
 
 export function isActivePhase(phase: TunnelPhase): boolean {
-  return phase === "checking" || phase === "starting" || phase === "running";
+  return (
+    phase === "installing" ||
+    phase === "checking" ||
+    phase === "starting" ||
+    phase === "running"
+  );
 }
 
 export function isTransitioningPhase(phase: TunnelPhase): boolean {
-  return phase === "checking" || phase === "starting" || phase === "stopping";
+  return (
+    phase === "installing" ||
+    phase === "checking" ||
+    phase === "starting" ||
+    phase === "stopping"
+  );
 }

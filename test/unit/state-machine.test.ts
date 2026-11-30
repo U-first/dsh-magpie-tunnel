@@ -15,6 +15,15 @@ describe("tunnel finite state machine", () => {
     expect(assertTransition("stopping", "stopped")).toBe("stopped");
   });
 
+  it("allows zero-install auto-provisioning lifecycle", () => {
+    expect(assertTransition("stopped", "installing")).toBe("installing");
+    expect(assertTransition("installing", "checking")).toBe("checking");
+    expect(canTransition("error", "installing")).toBe(true);
+    expect(canTransition("installing", "stopped")).toBe(true);
+    expect(canTransition("installing", "error")).toBe(true);
+    expect(canTransition("running", "installing")).toBe(false);
+  });
+
   it("allows recovery from error state", () => {
     expect(canTransition("error", "checking")).toBe(true);
     expect(canTransition("error", "stopped")).toBe(true);
@@ -32,9 +41,11 @@ describe("tunnel finite state machine", () => {
     expect(isActivePhase("running")).toBe(true);
     expect(isActivePhase("starting")).toBe(true);
     expect(isActivePhase("checking")).toBe(true);
+    expect(isActivePhase("installing")).toBe(true);
     expect(isActivePhase("stopped")).toBe(false);
     expect(isActivePhase("error")).toBe(false);
 
+    expect(isTransitioningPhase("installing")).toBe(true);
     expect(isTransitioningPhase("checking")).toBe(true);
     expect(isTransitioningPhase("starting")).toBe(true);
     expect(isTransitioningPhase("stopping")).toBe(true);

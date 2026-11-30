@@ -3,7 +3,7 @@ import type {
   ActionApiResponse,
   LogsApiResponse,
   StateApiResponse,
-  TunnelConfig,
+  TunnelConfigPatch,
 } from "../shared/types.js";
 
 function apiUrl(suffix: string): string {
@@ -46,7 +46,7 @@ export const tunnelApi = {
     return requestJson<ActionApiResponse>("/preflight", { method: "POST" });
   },
 
-  saveConfig(patch: Partial<TunnelConfig>): Promise<ActionApiResponse> {
+  saveConfig(patch: TunnelConfigPatch): Promise<ActionApiResponse> {
     return requestJson<ActionApiResponse>("/config", {
       method: "POST",
       body: JSON.stringify(patch),

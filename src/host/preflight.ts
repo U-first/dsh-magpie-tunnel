@@ -190,59 +190,72 @@ async function checkConfigAndPort(
   const start = Date.now();
   const completeness = checkConfigCompleteness(config);
   if (!completeness.complete) {
+    const hintByMode: Record<TunnelConfig["tunnelMode"], string> = {
+      quick: "Ensure originUrl is set (default: http://127.0.0.1:3425).",
+      token: "Paste your Cloudflare Dashboard Tunnel Token and ensure originUrl is set.",
+      named: "Complete tunnelId, credentialsFile, hostname, and originUrl (or use Import Local Config).",
+    };
     return {
       check: {
         id: "config_and_port",
         status: "fail",
         message: `Missing required tunnel configuration: ${completeness.missing.join(", ")}`,
-        detail: "Complete tunnelId, credentialsFile, hostname, and originUrl (or use Import Local Config).",
+        detail: hintByMode[config.tunnelMode],
         durationMs: Date.now() - start,
       },
     };
   }
 
-  try {
-    await access(config.credentialsFile, constants.R_OK);
-    const raw = await readFile(config.credentialsFile, "utf8");
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const hasSecret = typeof parsed.TunnelSecret === "string" && parsed.TunnelSecret.length > 0;
-    const hasTunnelId = typeof parsed.TunnelID === "string" && parsed.TunnelID.length > 0;
-    if (!hasSecret || !hasTunnelId) {
+  if (config.tunnelMode === "named") {
+    try {
+      await access(config.credentialsFile, constants.R_OK);
+      const raw = await readFile(config.credentialsFile, "utf8");
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const hasSecret = typeof parsed.TunnelSecret === "string" && parsed.TunnelSecret.length > 0;
+      const hasTunnelId = typeof parsed.TunnelID === "string" && parsed.TunnelID.length > 0;
+      if (!hasSecret || !hasTunnelId) {
+        return {
+          check: {
+            id: "config_and_port",
+            status: "fail",
+            message: "Credentials JSON is missing required TunnelID or TunnelSecret fields",
+            detail: config.credentialsFile,
+            durationMs: Date.now() - start,
+          },
+        };
+      }
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
       return {
         check: {
           id: "config_and_port",
           status: "fail",
-          message: "Credentials JSON is missing required TunnelID or TunnelSecret fields",
-          detail: config.credentialsFile,
+          message: "Tunnel credentials file is missing or unreadable",
+          detail: `${config.credentialsFile} -> ${reason}`,
           durationMs: Date.now() - start,
         },
       };
     }
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    return {
-      check: {
-        id: "config_and_port",
-        status: "fail",
-        message: "Tunnel credentials file is missing or unreadable",
-        detail: `${config.credentialsFile} -> ${reason}`,
-        durationMs: Date.now() - start,
-      },
-    };
   }
 
   try {
     const selectedPort = await findAvailableMetricsPort(config.metricsPort);
     const shifted = selectedPort !== config.metricsPort;
+    const modeDetail =
+      config.tunnelMode === "quick"
+        ? `mode=quick (TryCloudflare zero-config), protocol=${config.protocol}`
+        : config.tunnelMode === "token"
+          ? `mode=token (remote-managed), hostname=${config.hostname || "<dashboard>"}, protocol=${config.protocol}`
+          : `mode=named, hostname=${config.hostname}, protocol=${config.protocol}, credentials=OK`;
     return {
       selectedPort,
       check: {
         id: "config_and_port",
         status: shifted ? "warn" : "pass",
         message: shifted
-          ? `Configuration valid; preferred metrics port ${config.metricsPort} busy, using ${selectedPort}`
-          : `Configuration valid; metrics port ${selectedPort} is available`,
-        detail: `hostname=${config.hostname}, protocol=${config.protocol}, credentials=OK`,
+          ? `Configuration valid (${config.tunnelMode}); preferred metrics port ${config.metricsPort} busy, using ${selectedPort}`
+          : `Configuration valid (${config.tunnelMode}); metrics port ${selectedPort} is available`,
+        detail: modeDetail,
         durationMs: Date.now() - start,
       },
     };

@@ -5,11 +5,14 @@
 
 export type TunnelPhase =
   | "stopped"
+  | "installing"
   | "checking"
   | "starting"
   | "running"
   | "stopping"
   | "error";
+
+export type TunnelMode = "quick" | "token" | "named";
 
 export type TunnelEngineId = "cloudflared" | "libcfd";
 
@@ -20,19 +23,27 @@ export type BinaryStrategy = "auto" | "managed" | "system";
 export type EdgeIpVersion = "auto" | "4" | "6";
 
 export interface TunnelConfig {
+  /** Connection mode: zero-config quick tunnel, dashboard token, or local named credentials. */
+  tunnelMode: TunnelMode;
   /** Selected sidecar engine implementation. */
   engine: TunnelEngineId;
   /** How the cloudflared executable should be located. */
   binaryStrategy: BinaryStrategy;
+  /** Automatically download the managed sidecar binary on Start when none is found locally. */
+  autoInstallBinary: boolean;
   /** Optional explicit executable path (used when strategy is 'system' or overrides 'auto'). */
   customBinaryPath: string;
   /** Optional path to Phase 3 libcfd sidecar executable. */
   libcfdBinaryPath: string;
-  /** Cloudflare Named Tunnel UUID or name. */
+  /** Optional GitHub Releases API URL for managed Phase 3 libcfd sidecar downloads. */
+  libcfdReleaseUrl: string;
+  /** Cloudflare Dashboard remote-managed tunnel token (passed via TUNNEL_TOKEN env, never CLI args). */
+  tunnelToken: string;
+  /** Cloudflare Named Tunnel UUID or name (used in 'named' mode). */
   tunnelId: string;
-  /** Absolute path to Cloudflare credentials JSON file (<tunnelId>.json). */
+  /** Absolute path to Cloudflare credentials JSON file (<tunnelId>.json, used in 'named' mode). */
   credentialsFile: string;
-  /** Public hostname routed to this tunnel (e.g., magpie.ohmyai.de5.net). */
+  /** Public hostname routed to this tunnel (required in 'named', optional display hint in 'token'). */
   hostname: string;
   /** Local Magpie origin URL (default: http://127.0.0.1:3425). */
   originUrl: string;
@@ -53,6 +64,11 @@ export interface TunnelConfig {
   /** Periodic health probe interval in ms while running. */
   healthCheckIntervalMs: number;
 }
+
+export type TunnelConfigPatch = Partial<TunnelConfig> & {
+  /** Explicitly clears a previously persisted tunnelToken when true. */
+  clearTunnelToken?: boolean;
+};
 
 export type PreflightCheckId = "origin_alive" | "origin_auth_guard" | "config_and_port";
 
@@ -116,11 +132,14 @@ export interface LogEntry {
 
 export interface TunnelSnapshot {
   phase: TunnelPhase;
+  tunnelMode: TunnelMode;
   engineId: TunnelEngineId;
   pid: number | null;
   startedAt: number | null;
   uptimeMs: number;
   publicUrl: string | null;
+  ephemeralPublicUrl: string | null;
+  hasTunnelToken: boolean;
   originUrl: string;
   protocol: TunnelProtocol;
   metricsPort: number | null;

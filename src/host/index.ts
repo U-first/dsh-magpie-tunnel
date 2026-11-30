@@ -85,8 +85,9 @@ function registerReadOnlyStatusTool(
             const lines = [
               "dsh-magpie-tunnel status",
               `- phase: ${snapshot.phase}`,
+              `- tunnelMode: ${snapshot.tunnelMode}`,
               `- engine: ${snapshot.engineId}`,
-              `- publicUrl: ${snapshot.publicUrl ?? "(not configured)"}`,
+              `- publicUrl: ${snapshot.publicUrl ?? "(not running / not configured)"}`,
               `- originUrl: ${snapshot.originUrl}`,
               `- protocol: ${snapshot.protocol}`,
               `- pid: ${snapshot.pid ?? "none"}`,

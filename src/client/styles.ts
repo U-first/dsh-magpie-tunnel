@@ -38,6 +38,10 @@ export const PLUGIN_CSS = `
   background: var(--dsw-alias-status-success, #22c55e);
   box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
 }
+.dmt-dot[data-phase="installing"] {
+  background: var(--dsw-alias-brand-primary, #2563eb);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22);
+}
 .dmt-dot[data-phase="checking"],
 .dmt-dot[data-phase="starting"],
 .dmt-dot[data-phase="stopping"] {

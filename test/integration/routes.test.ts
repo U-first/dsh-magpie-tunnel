@@ -106,10 +106,11 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
     expect(stateRes.status).toBe(200);
     const stateJson = (await stateRes.json()) as {
       cookieGateEnforced: boolean;
-      snapshot: { phase: string };
+      snapshot: { phase: string; tunnelMode: string };
     };
     expect(stateJson.cookieGateEnforced).toBe(true);
     expect(stateJson.snapshot.phase).toBe("stopped");
+    expect(stateJson.snapshot.tunnelMode).toBe("quick");
 
     // Unauthenticated POSTs must be blocked
     const unauthStart = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel/start`, { method: "POST" });
@@ -123,7 +124,7 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
     expect(unauthCfg.status).toBe(401);
   });
 
-  it("allows authenticated GUI cookie to save config, run preflight, start, and stop", async () => {
+  it("allows authenticated GUI cookie to save config, mask tunnelToken, start, and stop", async () => {
     const authHeaders = {
       cookie: "dsh_session=signed-ok",
       "content-type": "application/json",
@@ -133,15 +134,25 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
+        tunnelMode: "named",
         tunnelId: "t-1",
         credentialsFile: credsFile,
         hostname: "magpie.ohmyai.de5.net",
         originUrl: magpieUrl,
         metricsPort: 20255,
         readyTimeoutMs: 5_000,
+        tunnelToken: "secret-token-never-returned",
       }),
     });
     expect(cfgRes.status).toBe(200);
+    const cfgJson = (await cfgRes.json()) as {
+      ok: boolean;
+      config: { tunnelToken: string };
+      snapshot: { hasTunnelToken: boolean };
+    };
+    expect(cfgJson.ok).toBe(true);
+    expect(cfgJson.config.tunnelToken).toBe("");
+    expect(cfgJson.snapshot.hasTunnelToken).toBe(true);
 
     const startRes = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel/start`, {
       method: "POST",

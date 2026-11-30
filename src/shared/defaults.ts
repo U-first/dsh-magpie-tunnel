@@ -1,7 +1,7 @@
 import type { DownloadProgress, TunnelConfig } from "./types.js";
 
 export const PACKAGE_ID = "dsh-magpie-tunnel";
-export const PLUGIN_VERSION = "0.1.0";
+export const PLUGIN_VERSION = "0.2.0";
 export const API_PREFIX = "/dsh-magpie-tunnel";
 export const TOOL_STATUS_NAME = "magpie_tunnel_status";
 
@@ -13,10 +13,14 @@ export const METRICS_PORT_RANGE = {
 export const MAX_LOG_ENTRIES = 400;
 
 export const DEFAULT_CONFIG: Readonly<TunnelConfig> = Object.freeze({
+  tunnelMode: "quick",
   engine: "cloudflared",
   binaryStrategy: "auto",
+  autoInstallBinary: true,
   customBinaryPath: "",
   libcfdBinaryPath: "",
+  libcfdReleaseUrl: "",
+  tunnelToken: "",
   tunnelId: "",
   credentialsFile: "",
   hostname: "",
@@ -27,7 +31,7 @@ export const DEFAULT_CONFIG: Readonly<TunnelConfig> = Object.freeze({
   allowInsecureOrigin: false,
   edgeIpVersion: "auto",
   noTlsVerify: false,
-  readyTimeoutMs: 20_000,
+  readyTimeoutMs: 25_000,
   healthCheckIntervalMs: 15_000,
 });
 

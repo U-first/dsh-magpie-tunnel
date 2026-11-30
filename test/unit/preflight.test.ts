@@ -58,6 +58,7 @@ describe("3-gate preflight safety checks", () => {
   function makeConfig(originUrl: string, overrides: Partial<TunnelConfig> = {}): TunnelConfig {
     return {
       ...DEFAULT_CONFIG,
+      tunnelMode: "named",
       tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
       credentialsFile: credsFile,
       hostname: "magpie.ohmyai.de5.net",
@@ -67,7 +68,7 @@ describe("3-gate preflight safety checks", () => {
     };
   }
 
-  it("passes when local Magpie is alive and rejects unauthenticated proxied requests with 401", async () => {
+  it("passes in named mode when local Magpie is alive and rejects unauthenticated proxied requests with 401", async () => {
     const { server, url } = await startMockOrigin(401);
     servers.push(server);
 
@@ -77,6 +78,46 @@ describe("3-gate preflight safety checks", () => {
     expect(report.checks.find((c) => c.id === "origin_alive")?.status).toBe("pass");
     expect(report.checks.find((c) => c.id === "origin_auth_guard")?.status).toBe("pass");
     expect(report.checks.find((c) => c.id === "config_and_port")?.status).toBe("pass");
+  });
+
+  it("passes in zero-config quick mode with no credentials or hostname while still enforcing 401 guard", async () => {
+    const { server, url } = await startMockOrigin(401);
+    servers.push(server);
+
+    const report = await runPreflight({
+      ...DEFAULT_CONFIG,
+      tunnelMode: "quick",
+      originUrl: url,
+      metricsPort: 20259,
+    });
+    expect(report.ok).toBe(true);
+    expect(report.checks.find((c) => c.id === "origin_auth_guard")?.status).toBe("pass");
+    expect(report.checks.find((c) => c.id === "config_and_port")?.status).toBe("pass");
+  });
+
+  it("validates token mode presence in Gate 3", async () => {
+    const { server, url } = await startMockOrigin(401);
+    servers.push(server);
+
+    const missing = await runPreflight({
+      ...DEFAULT_CONFIG,
+      tunnelMode: "token",
+      tunnelToken: "",
+      originUrl: url,
+      metricsPort: 20259,
+    });
+    expect(missing.ok).toBe(false);
+    expect(missing.checks.find((c) => c.id === "config_and_port")?.status).toBe("fail");
+
+    const ok = await runPreflight({
+      ...DEFAULT_CONFIG,
+      tunnelMode: "token",
+      tunnelToken: "eyJhIjoiMSIsInQiOiIyIiwicyI6IjMifQ==",
+      originUrl: url,
+      metricsPort: 20259,
+    });
+    expect(ok.ok).toBe(true);
+    expect(ok.checks.find((c) => c.id === "config_and_port")?.status).toBe("pass");
   });
 
   it("blocks startup when origin returns HTTP 200 to unauthenticated proxied request", async () => {

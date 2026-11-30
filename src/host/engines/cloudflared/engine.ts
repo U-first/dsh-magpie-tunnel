@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { rm } from "node:fs/promises";
 import type { BinaryInfo, DownloadProgress, TunnelConfig } from "../../../shared/types.js";
+import { extractTryCloudflareUrl } from "../../../shared/validation.js";
 import { terminateProcessTree } from "../../process-reaper.js";
 import type {
   EngineHealthResult,
@@ -72,7 +73,10 @@ async function fetchReady(
 
 /**
  * Primary production sidecar engine backed by official `cloudflared`.
- * Runs completely out-of-process with isolated runtime config and HTTP /ready health probing.
+ * Supports all three modes:
+ * - `quick`: zero-config TryCloudflare (`cloudflared tunnel --url <originUrl>`)
+ * - `token`: remote-managed Cloudflare Dashboard tunnel (`TUNNEL_TOKEN` env var)
+ * - `named`: local credentials JSON + isolated runtime `config.yml`
  */
 export class CloudflaredSidecarEngine implements TunnelEngine {
   readonly id = "cloudflared" as const;
@@ -119,7 +123,7 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
   }
 
   async start(ctx: EngineStartContext): Promise<EngineRunningHandle> {
-    const { config, metricsPort, onLog, onUnexpectedExit } = ctx;
+    const { config, metricsPort, onLog, onUnexpectedExit, onPublicUrl } = ctx;
 
     let command: string;
     let prefixArgs: string[] = [];
@@ -130,13 +134,12 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
       const bin = await this.inspectBinary(config);
       if (!bin.resolvedPath) {
         throw new Error(
-          "cloudflared executable not found. Click 'Download Managed Binary' in settings or configure customBinaryPath.",
+          `cloudflared binary not found (managedPath=${bin.managedPath}). Download the managed binary or set a custom binary path.`,
         );
       }
       command = bin.resolvedPath;
     }
 
-    const runtimeConfigPath = await writeRuntimeConfig(this.runtimeDir, config);
     const args: string[] = [
       ...prefixArgs,
       "tunnel",
@@ -150,14 +153,36 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
     if (config.protocol !== "auto") {
       args.push("--protocol", config.protocol);
     }
-    args.push("--config", runtimeConfigPath, "run", config.tunnelId);
 
-    onLog("info", `Spawning cloudflared sidecar (metrics=127.0.0.1:${metricsPort}, protocol=${config.protocol})`);
+    let runtimeConfigPath: string | undefined;
+    const spawnEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...(this.commandOverride?.env ?? {}),
+    };
+
+    if (config.tunnelMode === "quick") {
+      if (config.noTlsVerify) {
+        args.push("--no-tls-verify");
+      }
+      args.push("--url", config.originUrl);
+    } else if (config.tunnelMode === "token") {
+      // Never pass tunnel tokens on the command line (visible to ps/Task Manager); use TUNNEL_TOKEN env.
+      spawnEnv.TUNNEL_TOKEN = config.tunnelToken;
+      args.push("run");
+    } else {
+      runtimeConfigPath = await writeRuntimeConfig(this.runtimeDir, config);
+      args.push("--config", runtimeConfigPath, "run", config.tunnelId);
+    }
+
+    onLog(
+      "info",
+      `Spawning cloudflared sidecar (mode=${config.tunnelMode}, metrics=127.0.0.1:${metricsPort}, protocol=${config.protocol})`,
+    );
 
     const child = spawn(command, args, {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-      env: this.commandOverride?.env ? { ...process.env, ...this.commandOverride.env } : process.env,
+      env: spawnEnv,
     });
 
     const handle: EngineRunningHandle = {
@@ -166,6 +191,7 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
       metricsPort,
       child,
       runtimeConfigPath,
+      publicUrl: null,
       stopping: false,
     };
 
@@ -177,7 +203,16 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
       const text = chunk.toString("utf8");
       for (const line of text.split(/\r?\n/)) {
         const trimmed = line.trim();
-        if (trimmed) onLog(defaultLevel, trimmed);
+        if (!trimmed) continue;
+        if (config.tunnelMode === "quick" && !handle.publicUrl) {
+          const quickUrl = extractTryCloudflareUrl(trimmed);
+          if (quickUrl) {
+            handle.publicUrl = quickUrl;
+            onPublicUrl?.(quickUrl);
+            onLog("info", `Quick Tunnel public URL assigned: ${quickUrl}`);
+          }
+        }
+        onLog(defaultLevel, trimmed);
       }
     };
 
@@ -200,23 +235,34 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
       }
     });
 
-    // Wait for /ready == 200 on local metrics endpoint
+    // Wait for /ready == 200 on local metrics endpoint (and TryCloudflare URL in quick mode)
     const deadline = Date.now() + config.readyTimeoutMs;
+    let firstReadyAt: number | null = null;
+
     while (Date.now() < deadline) {
       if (spawnError) {
-        await this.cleanupRuntimeConfig(runtimeConfigPath);
+        if (runtimeConfigPath) await this.cleanupRuntimeConfig(runtimeConfigPath);
         throw new Error(`Failed to spawn cloudflared: ${(spawnError as Error).message}`);
       }
       if (earlyExitMessage) {
-        await this.cleanupRuntimeConfig(runtimeConfigPath);
+        if (runtimeConfigPath) await this.cleanupRuntimeConfig(runtimeConfigPath);
         throw new Error(`cloudflared exited before becoming ready: ${earlyExitMessage}`);
       }
 
       const probe = await fetchReady(this.fetchImpl, metricsPort, 1_500);
       if (probe.ok) {
-        readyConfirmed = true;
-        onLog("info", `Tunnel ready on 127.0.0.1:${metricsPort} (${probe.latencyMs}ms)`);
-        return handle;
+        if (firstReadyAt === null) {
+          firstReadyAt = Date.now();
+        }
+        const needQuickUrl =
+          config.tunnelMode === "quick" &&
+          !handle.publicUrl &&
+          Date.now() - firstReadyAt < 3_000;
+        if (!needQuickUrl) {
+          readyConfirmed = true;
+          onLog("info", `Tunnel ready on 127.0.0.1:${metricsPort} (${probe.latencyMs}ms)`);
+          return handle;
+        }
       }
 
       await sleep(this.readyPollIntervalMs);
@@ -225,7 +271,9 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
     // Startup timeout reached — ensure child process is reaped cleanly
     handle.stopping = true;
     await terminateProcessTree(child);
-    await this.cleanupRuntimeConfig(runtimeConfigPath);
+    if (runtimeConfigPath) {
+      await this.cleanupRuntimeConfig(runtimeConfigPath);
+    }
     throw new Error(
       `Timed out after ${config.readyTimeoutMs}ms waiting for cloudflared /ready on 127.0.0.1:${metricsPort}`,
     );

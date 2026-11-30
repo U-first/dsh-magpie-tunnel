@@ -31,7 +31,8 @@ export interface TunnelManagerOptions {
 
 /**
  * Orchestrates tunnel finite-state-machine transitions, serialized start/stop locking,
- * preflight safety checks, periodic health probing, binary installation, and clean disposal.
+ * automatic zero-install sidecar provisioning, preflight safety checks, periodic health
+ * probing, and clean disposal.
  */
 export class TunnelManager {
   readonly configStore: ConfigStore;
@@ -43,6 +44,7 @@ export class TunnelManager {
   private phase: TunnelPhase = "stopped";
   private handle: EngineRunningHandle | null = null;
   private startedAt: number | null = null;
+  private ephemeralPublicUrl: string | null = null;
   private lastHealthAt: number | null = null;
   private lastLatencyMs: number | null = null;
   private lastError: string | null = null;
@@ -90,6 +92,16 @@ export class TunnelManager {
     return engine;
   }
 
+  private resolveEffectivePublicUrl(cfg: TunnelConfig): string | null {
+    if (cfg.tunnelMode === "quick") {
+      return this.ephemeralPublicUrl;
+    }
+    if (cfg.tunnelMode === "token") {
+      return buildPublicUrl(cfg.hostname) ?? this.ephemeralPublicUrl;
+    }
+    return buildPublicUrl(cfg.hostname);
+  }
+
   async getConfig(): Promise<TunnelConfig> {
     return this.configStore.load();
   }
@@ -104,7 +116,11 @@ export class TunnelManager {
 
   async getSnapshot(options: { refreshBinary?: boolean } = {}): Promise<TunnelSnapshot> {
     const cfg = await this.configStore.load();
-    if (options.refreshBinary || !this.cachedBinaryInfo || this.cachedBinaryInfo.engine !== cfg.engine) {
+    if (
+      options.refreshBinary ||
+      !this.cachedBinaryInfo ||
+      this.cachedBinaryInfo.engine !== cfg.engine
+    ) {
       try {
         await this.refreshBinaryInfo(cfg);
       } catch {
@@ -118,11 +134,14 @@ export class TunnelManager {
 
     return {
       phase: this.phase,
+      tunnelMode: cfg.tunnelMode,
       engineId: cfg.engine,
       pid: this.handle?.pid ?? null,
       startedAt: this.startedAt,
       uptimeMs,
-      publicUrl: buildPublicUrl(cfg.hostname),
+      publicUrl: this.resolveEffectivePublicUrl(cfg),
+      ephemeralPublicUrl: this.ephemeralPublicUrl,
+      hasTunnelToken: Boolean(cfg.tunnelToken.trim()),
       originUrl: cfg.originUrl,
       protocol: cfg.protocol,
       metricsPort: this.handle?.metricsPort ?? null,
@@ -151,7 +170,11 @@ export class TunnelManager {
         snapshot: await this.getSnapshot(),
       };
     }
-    this.logs.push("info", "manager", `Configuration updated (hostname=${res.config.hostname || "<unset>"}, engine=${res.config.engine})`);
+    this.logs.push(
+      "info",
+      "manager",
+      `Configuration updated (mode=${res.config.tunnelMode}, hostname=${res.config.hostname || "<auto>"}, engine=${res.config.engine})`,
+    );
     await this.refreshBinaryInfo(res.config).catch(() => {});
     return {
       ok: true,
@@ -162,7 +185,7 @@ export class TunnelManager {
 
   async runPreflightCheck(): Promise<{ report: PreflightReport; snapshot: TunnelSnapshot }> {
     const cfg = await this.configStore.load();
-    this.logs.push("info", "preflight", "Running 3-gate preflight safety checks...");
+    this.logs.push("info", "preflight", `Running 3-gate preflight safety checks (mode=${cfg.tunnelMode})...`);
     const report = await runPreflight(cfg, this.preflightOptions);
     this.lastPreflight = report;
     for (const check of report.checks) {
@@ -175,6 +198,41 @@ export class TunnelManager {
     };
   }
 
+  private async runBinaryInstallInternal(
+    cfg: TunnelConfig,
+    engine: TunnelEngine,
+  ): Promise<BinaryInfo> {
+    if (!engine.installManagedBinary) {
+      throw new Error(`Engine "${cfg.engine}" does not support automatic binary download`);
+    }
+    if (this.downloadAbort) {
+      throw new Error("A binary download is already in progress");
+    }
+
+    const controller = new AbortController();
+    this.downloadAbort = controller;
+    this.logs.push("info", "binary", `Starting managed binary installation for ${cfg.engine}...`);
+
+    try {
+      const info = await engine.installManagedBinary(
+        (progress) => {
+          this.downloadProgress = progress;
+        },
+        controller.signal,
+        cfg,
+      );
+      this.cachedBinaryInfo = info;
+      this.logs.push(
+        "info",
+        "binary",
+        `Managed binary ready at ${info.resolvedPath ?? info.managedPath} (${info.version ?? "unknown"})`,
+      );
+      return info;
+    } finally {
+      this.downloadAbort = null;
+    }
+  }
+
   async start(): Promise<{ ok: boolean; error?: string; snapshot: TunnelSnapshot }> {
     return this.runExclusive(async () => {
       if (this.phase === "running" && this.handle) {
@@ -183,18 +241,40 @@ export class TunnelManager {
 
       const cfg = await this.configStore.load();
       this.lastError = null;
-      this.transition("checking");
+      this.ephemeralPublicUrl = null;
 
       try {
         const engine = this.getEngine(cfg.engine);
-        const binInfo = await this.refreshBinaryInfo(cfg);
+        let binInfo = await this.refreshBinaryInfo(cfg);
+
+        // Zero-install auto-provisioning: if no local binary is found, download the managed
+        // sidecar automatically into ~/.dsh/magpie-tunnel/bin/ before starting the tunnel.
         if (!binInfo.resolvedPath) {
-          throw new Error(
-            cfg.engine === "cloudflared"
-              ? "cloudflared binary not found. Download the managed binary or specify a custom binary path."
-              : "Phase 3 libcfd sidecar binary not found. Switch engine to cloudflared or set libcfdBinaryPath.",
-          );
+          const canAutoInstall =
+            cfg.autoInstallBinary &&
+            cfg.binaryStrategy !== "system" &&
+            typeof engine.installManagedBinary === "function" &&
+            (cfg.engine === "cloudflared" || Boolean(cfg.libcfdReleaseUrl.trim()));
+
+          if (canAutoInstall) {
+            this.transition("installing");
+            this.logs.push(
+              "info",
+              "manager",
+              `No local ${cfg.engine} found — automatically downloading managed sidecar binary...`,
+            );
+            binInfo = await this.runBinaryInstallInternal(cfg, engine);
+          } else {
+            this.transition("checking");
+            throw new Error(
+              cfg.engine === "cloudflared"
+                ? "cloudflared binary not found. Enable Auto-install binary, download the managed binary, or specify a custom binary path."
+                : "Phase 3 libcfd sidecar binary not found. Switch engine to cloudflared (auto-installs) or set libcfdBinaryPath / libcfdReleaseUrl.",
+            );
+          }
         }
+
+        this.transition("checking");
 
         const report = await runPreflight(cfg, this.preflightOptions);
         this.lastPreflight = report;
@@ -218,11 +298,17 @@ export class TunnelManager {
           onLog: (level, line) => {
             this.logs.push(level, "engine", line);
           },
+          onPublicUrl: (url) => {
+            this.ephemeralPublicUrl = url;
+          },
           onUnexpectedExit: (code, signal) => {
             this.handleUnexpectedExit(runningHandle, code, signal);
           },
         });
 
+        if (runningHandle.publicUrl) {
+          this.ephemeralPublicUrl = runningHandle.publicUrl;
+        }
         this.handle = runningHandle;
         this.startedAt = Date.now();
         this.lastHealthAt = this.startedAt;
@@ -233,26 +319,43 @@ export class TunnelManager {
         this.logs.push(
           "info",
           "manager",
-          `Tunnel running (pid=${runningHandle.pid ?? "unknown"}, publicUrl=${buildPublicUrl(cfg.hostname) ?? "unset"})`,
+          `Tunnel running (mode=${cfg.tunnelMode}, pid=${runningHandle.pid ?? "unknown"}, publicUrl=${this.resolveEffectivePublicUrl(cfg) ?? "pending"})`,
         );
 
         return { ok: true, snapshot: await this.getSnapshot() };
       } catch (err) {
+        const isCancelled =
+          err instanceof Error &&
+          (err.name === "AbortError" || /download cancelled/i.test(err.message));
         const message = redactSensitive(err instanceof Error ? err.message : String(err));
-        this.lastError = message;
         this.clearHealthLoop();
         this.handle = null;
         this.startedAt = null;
-        if (this.phase !== "error") {
-          this.transition("error");
+        this.ephemeralPublicUrl = null;
+        if (isCancelled) {
+          this.lastError = null;
+          if (this.phase !== "stopped") {
+            this.transition("stopped");
+          }
+          this.logs.push("warn", "manager", "Start cancelled while downloading managed binary.");
+        } else {
+          this.lastError = message;
+          if (this.phase !== "error") {
+            this.transition("error");
+          }
+          this.logs.push("error", "manager", `Start aborted: ${message}`);
         }
-        this.logs.push("error", "manager", `Start aborted: ${message}`);
         return { ok: false, error: message, snapshot: await this.getSnapshot() };
       }
     });
   }
 
   async stop(): Promise<{ ok: boolean; error?: string; snapshot: TunnelSnapshot }> {
+    // Allow cancelling an in-progress auto-install immediately before waiting for opChain.
+    if (this.phase === "installing" && this.downloadAbort) {
+      this.cancelBinaryDownload();
+    }
+
     return this.runExclusive(async () => {
       this.clearHealthLoop();
 
@@ -261,19 +364,25 @@ export class TunnelManager {
           this.transition("stopped");
         }
         this.startedAt = null;
+        this.ephemeralPublicUrl = null;
         this.lastLatencyMs = null;
         return { ok: true, snapshot: await this.getSnapshot() };
       }
 
       const activeHandle = this.handle;
       this.transition("stopping");
-      this.logs.push("info", "manager", `Stopping ${activeHandle.engineId} sidecar (pid=${activeHandle.pid ?? "unknown"})...`);
+      this.logs.push(
+        "info",
+        "manager",
+        `Stopping ${activeHandle.engineId} sidecar (pid=${activeHandle.pid ?? "unknown"})...`,
+      );
 
       try {
         const engine = this.getEngine(activeHandle.engineId);
         await engine.stop(activeHandle);
         this.handle = null;
         this.startedAt = null;
+        this.ephemeralPublicUrl = null;
         this.lastLatencyMs = null;
         this.lastError = null;
         this.transition("stopped");
@@ -283,6 +392,7 @@ export class TunnelManager {
         const message = redactSensitive(err instanceof Error ? err.message : String(err));
         this.handle = null;
         this.startedAt = null;
+        this.ephemeralPublicUrl = null;
         this.lastError = message;
         this.transition("error");
         this.logs.push("error", "manager", `Error while stopping tunnel: ${message}`);
@@ -310,7 +420,11 @@ export class TunnelManager {
         );
       }
     } else {
-      this.logs.push("warn", "manager", result.warnings[0] ?? "No local cloudflared configuration detected.");
+      this.logs.push(
+        "warn",
+        "manager",
+        result.warnings[0] ?? "No local cloudflared configuration detected.",
+      );
     }
 
     return {
@@ -339,23 +453,13 @@ export class TunnelManager {
       };
     }
 
-    const controller = new AbortController();
-    this.downloadAbort = controller;
-    this.logs.push("info", "binary", `Starting managed binary installation for ${cfg.engine}...`);
-
     try {
-      const info = await engine.installManagedBinary((progress) => {
-        this.downloadProgress = progress;
-      }, controller.signal);
-      this.cachedBinaryInfo = info;
-      this.logs.push("info", "binary", `Managed binary ready at ${info.resolvedPath ?? info.managedPath} (${info.version ?? "unknown"})`);
+      await this.runBinaryInstallInternal(cfg, engine);
       return { ok: true, snapshot: await this.getSnapshot() };
     } catch (err) {
       const message = redactSensitive(err instanceof Error ? err.message : String(err));
       this.logs.push("error", "binary", `Binary install did not complete: ${message}`);
       return { ok: false, error: message, snapshot: await this.getSnapshot() };
-    } finally {
-      this.downloadAbort = null;
     }
   }
 
@@ -380,6 +484,7 @@ export class TunnelManager {
     this.logs.clear();
     this.lastPreflight = null;
     this.lastError = null;
+    this.ephemeralPublicUrl = null;
     this.cachedBinaryInfo = null;
     this.downloadProgress = createIdleDownloadProgress();
     const config = await this.configStore.load();
@@ -404,6 +509,7 @@ export class TunnelManager {
     this.clearHealthLoop();
     this.handle = null;
     this.startedAt = null;
+    this.ephemeralPublicUrl = null;
     this.lastLatencyMs = null;
     this.lastError = `Sidecar process exited unexpectedly (code=${code ?? "null"}, signal=${signal ?? "null"})`;
     if (this.phase === "running" || this.phase === "starting") {

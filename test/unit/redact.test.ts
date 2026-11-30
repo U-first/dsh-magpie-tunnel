@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { LogBuffer } from "../../src/host/log-buffer.js";
-import { redactSensitive } from "../../src/shared/redact.js";
+import { DEFAULT_CONFIG } from "../../src/shared/defaults.js";
+import { cloneConfigForDisplay, redactSensitive } from "../../src/shared/redact.js";
 
 describe("sensitive credential redaction and log buffer", () => {
-  it("redacts Magpie keys, Bearer tokens, TunnelSecret, CLI tokens, and JWTs", () => {
+  it("redacts Magpie keys, Bearer tokens, TunnelSecret, CLI/env tokens, and base64/JWT tokens", () => {
     const sample = [
       "Authorization: Bearer abcdef1234567890",
       "key=sk-magpie-key-superSecretToken_99",
       '{"TunnelSecret":"base64VerySecretValue=="}',
       "cloudflared tunnel run --token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature123456",
+      "TUNNEL_TOKEN=eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJhYmNkZWZnaGlqa2xtbm9wIiwicyI6InNlY3JldCJ9",
+      "raw=eyJhIjoiOTk5OTk5OTk5OSIsInQiOiJ0dW5uZWxfaWRfMTIzNDU2Nzg5MCIsInMiOiJzZWNyZXRfdmFsdWUifQ==",
       "x-api-key: mySecretApiKey123",
     ].join(" | ");
 
@@ -17,12 +20,26 @@ describe("sensitive credential redaction and log buffer", () => {
     expect(redacted).not.toContain("superSecretToken_99");
     expect(redacted).not.toContain("base64VerySecretValue");
     expect(redacted).not.toContain("signature123456");
+    expect(redacted).not.toContain("eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJhYmNkZWZnaGlqa2xtbm9wIiwicyI6InNlY3JldCJ9");
+    expect(redacted).not.toContain("eyJhIjoiOTk5OTk5OTk5OSIsInQiOiJ0dW5uZWxfaWRfMTIzNDU2Nzg5MCIsInMiOiJzZWNyZXRfdmFsdWUifQ==");
     expect(redacted).not.toContain("mySecretApiKey123");
 
     expect(redacted).toContain("Bearer [REDACTED]");
     expect(redacted).toContain("sk-magpie-key-[REDACTED]");
     expect(redacted).toContain('"TunnelSecret":"[REDACTED]"');
     expect(redacted).toContain("--token [REDACTED]");
+    expect(redacted).toContain("TUNNEL_TOKEN=[REDACTED]");
+  });
+
+  it("masks tunnelToken when cloning config for display", () => {
+    const cfg = {
+      ...DEFAULT_CONFIG,
+      tunnelMode: "token" as const,
+      tunnelToken: "eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJ0ZXN0IiwicyI6InNlY3JldCJ9",
+    };
+    const display = cloneConfigForDisplay(cfg);
+    expect(display.tunnelToken).toBe("");
+    expect(cfg.tunnelToken).not.toBe("");
   });
 
   it("caps log buffer capacity, strips ANSI codes, and redacts lines automatically", () => {

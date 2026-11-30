@@ -6,6 +6,30 @@ import { validateConfigPatch, type ValidationResult } from "../shared/validation
 import { resolvePluginPaths, type PluginPaths } from "./paths.js";
 
 /**
+ * Migrates legacy v0.1.0 persisted configs (which had no `tunnelMode` field)
+ * into explicit `named` mode when Named Tunnel fields are present, while leaving
+ * fresh installations in zero-config `quick` mode.
+ */
+function migrateLegacyConfigObject(parsed: unknown): unknown {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return parsed;
+  }
+  const obj = parsed as Record<string, unknown>;
+  if ("tunnelMode" in obj && obj.tunnelMode !== undefined) {
+    return obj;
+  }
+  const hasNamedFields = Boolean(
+    (typeof obj.tunnelId === "string" && obj.tunnelId.trim()) ||
+      (typeof obj.credentialsFile === "string" && obj.credentialsFile.trim()) ||
+      (typeof obj.hostname === "string" && obj.hostname.trim()),
+  );
+  if (hasNamedFields) {
+    return { ...obj, tunnelMode: "named" };
+  }
+  return obj;
+}
+
+/**
  * Atomic JSON configuration store under ~/.dsh/magpie-tunnel/config.json.
  */
 export class ConfigStore {
@@ -22,7 +46,7 @@ export class ConfigStore {
     }
     try {
       const raw = await readFile(this.paths.configPath, "utf8");
-      const parsed: unknown = JSON.parse(raw);
+      const parsed: unknown = migrateLegacyConfigObject(JSON.parse(raw));
       const validated = validateConfigPatch(parsed, { ...DEFAULT_CONFIG });
       if (validated.ok) {
         this.cached = validated.config;

@@ -14,6 +14,9 @@ export function SidebarToggle(props: SidebarToggleProps) {
   const [snapshot, setSnapshot] = React.useState<TunnelSnapshot | null>(null);
   const [busy, setBusy] = React.useState(false);
 
+  const phase = snapshot?.phase ?? "stopped";
+  const fastPoll = busy || isTransitioningPhase(phase);
+
   React.useEffect(() => {
     let alive = true;
     const poll = async () => {
@@ -27,14 +30,13 @@ export function SidebarToggle(props: SidebarToggleProps) {
     void poll();
     const timer = setInterval(() => {
       void poll();
-    }, 5_000);
+    }, fastPoll ? 1_200 : 5_000);
     return () => {
       alive = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [fastPoll]);
 
-  const phase = snapshot?.phase ?? "stopped";
   const active = isActivePhase(phase);
   const transitioning = busy || isTransitioningPhase(phase);
 
@@ -58,11 +60,19 @@ export function SidebarToggle(props: SidebarToggleProps) {
     }
   };
 
+  const installPct =
+    phase === "installing" &&
+    snapshot?.downloadProgress?.percent !== null &&
+    snapshot?.downloadProgress?.percent !== undefined
+      ? ` ${snapshot.downloadProgress.percent}%`
+      : "";
+  const phaseLabel = `${copy.phaseLabels[phase]}${installPct}`;
+
   const tooltip = snapshot?.lastError
     ? `${copy.sidebarLabel}: ${snapshot.lastError}`
     : snapshot?.publicUrl
-      ? `${copy.sidebarLabel} (${copy.phaseLabels[phase]}) — ${snapshot.publicUrl}`
-      : `${copy.sidebarLabel} (${copy.phaseLabels[phase]})`;
+      ? `${copy.sidebarLabel} (${phaseLabel}) — ${snapshot.publicUrl}`
+      : `${copy.sidebarLabel} (${phaseLabel})`;
 
   return React.createElement(
     "button",
@@ -78,6 +88,6 @@ export function SidebarToggle(props: SidebarToggleProps) {
     React.createElement("span", { className: "dmt-dot", "data-phase": phase }),
     React.createElement(TunnelIcon, { size: 15 }),
     React.createElement("span", null, copy.sidebarLabel),
-    React.createElement("span", { className: "dmt-sidebar-phase" }, copy.phaseLabels[phase]),
+    React.createElement("span", { className: "dmt-sidebar-phase" }, phaseLabel),
   );
 }

@@ -1,10 +1,15 @@
+import { createHash } from "node:crypto";
 import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { CloudflaredSidecarEngine } from "../../src/host/engines/cloudflared/engine.js";
+import type { TunnelEngine } from "../../src/host/engines/types.js";
 import { TunnelManager } from "../../src/host/tunnel-manager.js";
+import { cloneConfigForDisplay } from "../../src/shared/redact.js";
+import type { TunnelEngineId } from "../../src/shared/types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_SCRIPT = path.join(__dirname, "fixtures", "fake-cloudflared.mjs");
@@ -80,9 +85,133 @@ describe("TunnelManager full lifecycle integration", () => {
     return mgr;
   }
 
-  it("starts, redacts sidecar logs, serializes concurrent starts, and stops cleanly", async () => {
+  it("starts zero-config Quick Tunnel on a fresh PC and captures ephemeral publicUrl", async () => {
+    const mgr = createManager("normal");
+    await mgr.updateConfig({
+      originUrl,
+      metricsPort: 20250,
+      readyTimeoutMs: 5_000,
+    });
+
+    const startRes = await mgr.start();
+    expect(startRes.ok).toBe(true);
+    expect(startRes.snapshot.phase).toBe("running");
+    expect(startRes.snapshot.tunnelMode).toBe("quick");
+    expect(startRes.snapshot.publicUrl).toBe("https://demo-zero-install.trycloudflare.com");
+    expect(startRes.snapshot.ephemeralPublicUrl).toBe("https://demo-zero-install.trycloudflare.com");
+
+    const stopRes = await mgr.stop();
+    expect(stopRes.ok).toBe(true);
+    expect(stopRes.snapshot.phase).toBe("stopped");
+    expect(stopRes.snapshot.ephemeralPublicUrl).toBeNull();
+  });
+
+  it("auto-provisions managed binary when missing on a fresh PC and starts seamlessly", async () => {
+    const payload = Buffer.from("fake-managed-cloudflared-binary-v2026");
+    const sha256 = createHash("sha256").update(payload).digest("hex");
+    const assetName = "cloudflared-windows-amd64.exe";
+    let downloadHits = 0;
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("api.github.com")) {
+        return new Response(
+          JSON.stringify({
+            tag_name: "2026.11.2",
+            body: `${assetName}: ${sha256}`,
+            assets: [
+              {
+                name: assetName,
+                browser_download_url: "https://example.invalid/cloudflared.exe",
+                size: payload.byteLength,
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      downloadHits += 1;
+      return new Response(payload, {
+        status: 200,
+        headers: { "content-length": String(payload.byteLength) },
+      });
+    };
+
+    const freshDataDir = path.join(tmpDataDir, "fresh-pc-data");
+    const engine = new CloudflaredSidecarEngine({
+      binDir: path.join(freshDataDir, "bin"),
+      runtimeDir: path.join(freshDataDir, "runtime"),
+      binaryManagerOptions: {
+        platform: "win32",
+        arch: "x64",
+        fetchImpl: fakeFetch,
+        systemFinder: async () => null,
+        versionProber: async () => "2026.11.2",
+      },
+      commandOverride: {
+        command: process.execPath,
+        prefixArgs: [FAKE_SCRIPT],
+        env: { FAKE_MODE: "normal" },
+      },
+      readyPollIntervalMs: 80,
+    });
+    engine.inspectBinary = (cfg) => engine.binaryManager.inspect(cfg);
+
+    const mgr = new TunnelManager({
+      dataDir: freshDataDir,
+      engines: new Map<TunnelEngineId, TunnelEngine>([["cloudflared", engine]]),
+    });
+    activeManagers.push(mgr);
+
+    await mgr.updateConfig({
+      originUrl,
+      metricsPort: 20256,
+      readyTimeoutMs: 5_000,
+      autoInstallBinary: true,
+    });
+
+    const before = await mgr.getSnapshot({ refreshBinary: true });
+    expect(before.binaryInfo?.source).toBe("missing");
+
+    const startRes = await mgr.start();
+    expect(downloadHits).toBe(1);
+    expect(startRes.ok).toBe(true);
+    expect(startRes.snapshot.phase).toBe("running");
+    expect(startRes.snapshot.publicUrl).toBe("https://demo-zero-install.trycloudflare.com");
+    expect(startRes.snapshot.binaryInfo?.source).toBe("managed");
+    expect(startRes.snapshot.binaryInfo?.version).toBe("2026.11.2");
+  });
+
+  it("starts Token Tunnel via TUNNEL_TOKEN env var and masks/redacts the secret everywhere", async () => {
+    const mgr = createManager("normal");
+    const secretToken = "eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJhYmNkZWZnaGlqa2xtbm9wIiwicyI6InNlY3JldF92YWx1ZSJ9";
+    await mgr.updateConfig({
+      tunnelMode: "token",
+      tunnelToken: secretToken,
+      hostname: "magpie.ohmyai.de5.net",
+      originUrl,
+      metricsPort: 20257,
+      readyTimeoutMs: 5_000,
+    });
+
+    const startRes = await mgr.start();
+    expect(startRes.ok).toBe(true);
+    expect(startRes.snapshot.phase).toBe("running");
+    expect(startRes.snapshot.tunnelMode).toBe("token");
+    expect(startRes.snapshot.hasTunnelToken).toBe(true);
+    expect(startRes.snapshot.publicUrl).toBe("https://magpie.ohmyai.de5.net");
+
+    // Token must be masked in display config and redacted from logs
+    expect(cloneConfigForDisplay(await mgr.getConfig()).tunnelToken).toBe("");
+    const logs = mgr.getLogs().entries.map((e) => e.message).join("\n");
+    expect(logs).not.toContain(secretToken);
+    expect(logs).toContain("TUNNEL_TOKEN=[REDACTED]");
+  });
+
+  it("starts named mode, redacts sidecar logs, serializes concurrent starts, and stops cleanly", async () => {
     const mgr = createManager("normal");
     const cfgRes = await mgr.updateConfig({
+      tunnelMode: "named",
       tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
       credentialsFile: credsFile,
       hostname: "magpie.ohmyai.de5.net",
@@ -117,6 +246,7 @@ describe("TunnelManager full lifecycle integration", () => {
   it("transitions to error when sidecar crashes unexpectedly after becoming ready", async () => {
     const mgr = createManager("crash_later");
     await mgr.updateConfig({
+      tunnelMode: "named",
       tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
       credentialsFile: credsFile,
       hostname: "magpie.ohmyai.de5.net",
@@ -134,10 +264,11 @@ describe("TunnelManager full lifecycle integration", () => {
     expect(snap.lastError).toMatch(/exited unexpectedly/i);
   });
 
-  it("fails gracefully when Phase 3 libcfd engine binary is not installed", async () => {
+  it("fails gracefully when Phase 3 libcfd engine binary is not installed and no release URL is set", async () => {
     const mgr = createManager("normal");
     await mgr.updateConfig({
       engine: "libcfd",
+      tunnelMode: "named",
       tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
       credentialsFile: credsFile,
       hostname: "magpie.ohmyai.de5.net",
@@ -154,6 +285,7 @@ describe("TunnelManager full lifecycle integration", () => {
   it("stops tunnel and removes entire private data directory on purgeAllData()", async () => {
     const mgr = createManager("normal");
     await mgr.updateConfig({
+      tunnelMode: "named",
       tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
       credentialsFile: credsFile,
       hostname: "magpie.ohmyai.de5.net",

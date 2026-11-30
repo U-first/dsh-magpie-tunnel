@@ -1,12 +1,15 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { access, chmod, constants, mkdir, rename, rm } from "node:fs/promises";
+import { access, chmod, constants, copyFile, mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import type { BinaryInfo, DownloadProgress, TunnelConfig } from "../../../shared/types.js";
 
 export const CLOUDFLARED_LATEST_RELEASE_API =
   "https://api.github.com/repos/cloudflare/cloudflared/releases/latest";
+
+export const CLOUDFLARED_DIRECT_DOWNLOAD_BASE =
+  "https://github.com/cloudflare/cloudflared/releases/latest/download";
 
 export interface PlatformAssetSpec {
   assetName: string;
@@ -177,6 +180,7 @@ export interface BinaryManagerOptions {
   arch?: string;
   fetchImpl?: typeof fetch;
   releaseApiUrl?: string;
+  directDownloadBase?: string;
   systemFinder?: () => Promise<string | null>;
   versionProber?: (binPath: string) => Promise<string | null>;
 }
@@ -191,6 +195,7 @@ export class CloudflaredBinaryManager {
   private readonly arch: string;
   private readonly fetchImpl: typeof fetch;
   private readonly releaseApiUrl: string;
+  private readonly directDownloadBase: string;
   private readonly systemFinder: () => Promise<string | null>;
   private readonly versionProber: (binPath: string) => Promise<string | null>;
 
@@ -200,6 +205,7 @@ export class CloudflaredBinaryManager {
     this.arch = options.arch ?? process.arch;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.releaseApiUrl = options.releaseApiUrl ?? CLOUDFLARED_LATEST_RELEASE_API;
+    this.directDownloadBase = options.directDownloadBase ?? CLOUDFLARED_DIRECT_DOWNLOAD_BASE;
     this.systemFinder = options.systemFinder ?? findSystemCloudflared;
     this.versionProber = options.versionProber ?? probeCloudflaredVersion;
   }
@@ -210,7 +216,8 @@ export class CloudflaredBinaryManager {
 
   getManagedBinaryPath(): string {
     const asset = this.getPlatformAsset();
-    const binaryName = asset?.binaryName ?? (this.platform === "win32" ? "cloudflared.exe" : "cloudflared");
+    const binaryName =
+      asset?.binaryName ?? (this.platform === "win32" ? "cloudflared.exe" : "cloudflared");
     return path.join(this.binDir, binaryName);
   }
 
@@ -273,6 +280,68 @@ export class CloudflaredBinaryManager {
   }
 
   /**
+   * Resolves download URL + optional SHA-256 digest from GitHub Releases API,
+   * automatically falling back to GitHub's direct `releases/latest/download/<asset>`
+   * URL if the unauthenticated API is rate-limited (HTTP 403/429) or unreachable.
+   */
+  private async resolveDownloadTarget(
+    assetSpec: PlatformAssetSpec,
+    signal?: AbortSignal,
+  ): Promise<{
+    downloadUrl: string;
+    expectedSha256: string | null;
+    expectedSize: number | null;
+    tagName: string | null;
+    usedDirectFallback: boolean;
+  }> {
+    const directUrl = `${this.directDownloadBase.replace(/\/$/, "")}/${assetSpec.assetName}`;
+
+    try {
+      const releaseRes = await this.fetchImpl(this.releaseApiUrl, {
+        headers: {
+          accept: "application/vnd.github+json",
+          "user-agent": "dsh-magpie-tunnel",
+        },
+        signal,
+      });
+
+      if (releaseRes.ok) {
+        const releaseJson = (await releaseRes.json()) as {
+          tag_name?: string;
+          body?: string;
+          assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
+        };
+        const matchedAsset = releaseJson.assets?.find((a) => a.name === assetSpec.assetName);
+        if (matchedAsset?.browser_download_url) {
+          return {
+            downloadUrl: matchedAsset.browser_download_url,
+            expectedSha256: parseSha256FromReleaseBody(
+              releaseJson.body ?? "",
+              assetSpec.assetName,
+            ),
+            expectedSize: matchedAsset.size ?? null,
+            tagName: releaseJson.tag_name ?? null,
+            usedDirectFallback: false,
+          };
+        }
+      }
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+        throw err;
+      }
+      // Fall through to direct GitHub release asset download URL.
+    }
+
+    return {
+      downloadUrl: directUrl,
+      expectedSha256: null,
+      expectedSize: null,
+      tagName: null,
+      usedDirectFallback: true,
+    };
+  }
+
+  /**
    * Downloads the official cloudflared binary for the current OS/arch into the plugin's
    * private `bin/` directory, verifies its SHA-256 digest when provided by the GitHub Release,
    * and atomically swaps it into place.
@@ -301,30 +370,6 @@ export class CloudflaredBinaryManager {
       message: "Fetching latest cloudflared release metadata...",
     });
 
-    const releaseRes = await this.fetchImpl(this.releaseApiUrl, {
-      headers: {
-        accept: "application/vnd.github+json",
-        "user-agent": "dsh-magpie-tunnel",
-      },
-      signal,
-    });
-    if (!releaseRes.ok) {
-      throw new Error(`Failed to fetch cloudflared release metadata (HTTP ${releaseRes.status})`);
-    }
-
-    const releaseJson = (await releaseRes.json()) as {
-      tag_name?: string;
-      body?: string;
-      assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
-    };
-
-    const matchedAsset = releaseJson.assets?.find((a) => a.name === assetSpec.assetName);
-    if (!matchedAsset?.browser_download_url) {
-      throw new Error(`Asset "${assetSpec.assetName}" not found in latest cloudflared release`);
-    }
-
-    const expectedSha256 = parseSha256FromReleaseBody(releaseJson.body ?? "", assetSpec.assetName);
-
     await mkdir(this.binDir, { recursive: true, mode: 0o700 });
     const tmpDownloadPath = path.join(
       this.binDir,
@@ -332,8 +377,21 @@ export class CloudflaredBinaryManager {
     );
 
     try {
-      const binRes = await this.fetchImpl(matchedAsset.browser_download_url, {
+      const target = await this.resolveDownloadTarget(assetSpec, signal);
+      if (target.usedDirectFallback) {
+        emit({
+          state: "downloading",
+          bytesReceived: 0,
+          bytesTotal: null,
+          percent: 0,
+          assetName: assetSpec.assetName,
+          message: `GitHub API unavailable — downloading ${assetSpec.assetName} directly...`,
+        });
+      }
+
+      const binRes = await this.fetchImpl(target.downloadUrl, {
         headers: { "user-agent": "dsh-magpie-tunnel" },
+        redirect: "follow",
         signal,
       });
       if (!binRes.ok || !binRes.body) {
@@ -344,7 +402,7 @@ export class CloudflaredBinaryManager {
       const bytesTotal =
         contentLengthHeader && Number.isFinite(Number(contentLengthHeader))
           ? Number(contentLengthHeader)
-          : (matchedAsset.size ?? null);
+          : target.expectedSize;
 
       const writer = createWriteStream(tmpDownloadPath);
       const reader = binRes.body.getReader();
@@ -389,16 +447,16 @@ export class CloudflaredBinaryManager {
         bytesTotal,
         percent: 100,
         assetName: assetSpec.assetName,
-        message: expectedSha256
+        message: target.expectedSha256
           ? "Verifying SHA-256 checksum..."
           : "Finalizing downloaded binary...",
       });
 
-      if (expectedSha256) {
+      if (target.expectedSha256) {
         const actualSha256 = await computeFileSha256(tmpDownloadPath);
-        if (actualSha256 !== expectedSha256) {
+        if (actualSha256 !== target.expectedSha256) {
           throw new Error(
-            `SHA-256 mismatch for ${assetSpec.assetName}: expected ${expectedSha256}, got ${actualSha256}`,
+            `SHA-256 mismatch for ${assetSpec.assetName}: expected ${target.expectedSha256}, got ${actualSha256}`,
           );
         }
       }
@@ -406,21 +464,30 @@ export class CloudflaredBinaryManager {
       const managedPath = this.getManagedBinaryPath();
 
       if (assetSpec.isTarGz) {
-        const extractRes = await execCapture("tar", ["-xzf", tmpDownloadPath, "-C", this.binDir], 15_000);
+        const extractRes = await execCapture(
+          "tar",
+          ["-xzf", tmpDownloadPath, "-C", this.binDir],
+          15_000,
+        );
         if (extractRes === null) {
           throw new Error(`Failed to extract ${assetSpec.assetName} via tar`);
         }
         await rm(tmpDownloadPath, { force: true });
       } else {
         await rm(managedPath, { force: true }).catch(() => {});
-        await rename(tmpDownloadPath, managedPath);
+        try {
+          await rename(tmpDownloadPath, managedPath);
+        } catch {
+          await copyFile(tmpDownloadPath, managedPath);
+          await rm(tmpDownloadPath, { force: true }).catch(() => {});
+        }
       }
 
       if (this.platform !== "win32") {
         await chmod(managedPath, 0o755);
       }
 
-      const version = (await this.versionProber(managedPath)) ?? releaseJson.tag_name ?? null;
+      const version = (await this.versionProber(managedPath)) ?? target.tagName ?? null;
       emit({
         state: "done",
         bytesReceived,

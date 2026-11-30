@@ -11,7 +11,7 @@ import {
 import { DEFAULT_CONFIG } from "../../src/shared/defaults.js";
 import type { DownloadProgress } from "../../src/shared/types.js";
 
-describe("cloudflared binary manager (Phase 2)", () => {
+describe("cloudflared binary manager (Phase 2 & 3)", () => {
   let tmpBinDir: string;
 
   beforeEach(async () => {
@@ -45,7 +45,7 @@ describe("cloudflared binary manager (Phase 2)", () => {
 
     const fakeFetch: typeof fetch = async (input) => {
       const url = String(input);
-      if (url.includes("/releases/latest")) {
+      if (url.includes("api.github.com")) {
         return new Response(
           JSON.stringify({
             tag_name: "2026.11.2",
@@ -89,13 +89,48 @@ describe("cloudflared binary manager (Phase 2)", () => {
     expect(disk.equals(payload)).toBe(true);
   });
 
+  it("falls back to direct GitHub release download URL when GitHub API is rate-limited", async () => {
+    const payload = Buffer.from("direct-fallback-cloudflared-payload");
+    const requestedUrls: string[] = [];
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes("api.github.com")) {
+        return new Response("API rate limit exceeded", { status: 403 });
+      }
+      return new Response(payload, {
+        status: 200,
+        headers: { "content-length": String(payload.byteLength) },
+      });
+    };
+
+    const manager = new CloudflaredBinaryManager({
+      binDir: tmpBinDir,
+      platform: "win32",
+      arch: "x64",
+      fetchImpl: fakeFetch,
+      systemFinder: async () => null,
+      versionProber: async () => "2026.11.2",
+    });
+
+    const info = await manager.installManaged();
+    expect(info.source).toBe("managed");
+    expect(info.version).toBe("2026.11.2");
+    expect(requestedUrls.some((u) => u.includes("releases/latest/download/cloudflared-windows-amd64.exe"))).toBe(
+      true,
+    );
+    const disk = await readFile(info.resolvedPath!);
+    expect(disk.equals(payload)).toBe(true);
+  });
+
   it("rejects tampered downloads on SHA-256 mismatch without leaving corrupt binary", async () => {
     const payload = Buffer.from("tampered-binary");
     const wrongSha = "0".repeat(64);
     const assetName = "cloudflared-windows-amd64.exe";
 
     const fakeFetch: typeof fetch = async (input) => {
-      if (String(input).includes("/releases/latest")) {
+      if (String(input).includes("api.github.com")) {
         return new Response(
           JSON.stringify({
             tag_name: "2026.11.2",

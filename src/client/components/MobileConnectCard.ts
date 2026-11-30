@@ -1,8 +1,10 @@
 import React from "react";
+import type { TunnelMode } from "../../shared/types.js";
 import type { CopyDict } from "../i18n.js";
 
 export interface MobileConnectCardProps {
   publicUrl: string | null;
+  tunnelMode?: TunnelMode;
   copy: CopyDict;
 }
 
@@ -43,7 +45,7 @@ function CopyRow(props: { label: string; value: string; copy: CopyDict }) {
 }
 
 export function MobileConnectCard(props: MobileConnectCardProps) {
-  const { publicUrl, copy } = props;
+  const { publicUrl, tunnelMode, copy } = props;
   if (!publicUrl) return null;
 
   const baseUrl = `${publicUrl}/v1`;
@@ -52,7 +54,14 @@ export function MobileConnectCard(props: MobileConnectCardProps) {
   return React.createElement(
     "section",
     { className: "dmt-card" },
-    React.createElement("h3", { className: "dmt-card-title" }, copy.sectionMobile),
+    React.createElement(
+      "div",
+      { className: "dmt-card-title" },
+      React.createElement("span", null, copy.sectionMobile),
+      tunnelMode === "quick"
+        ? React.createElement("span", { className: "dmt-badge" }, copy.mobileQuickBadge)
+        : null,
+    ),
     React.createElement(CopyRow, { label: copy.mobileBaseUrl, value: baseUrl, copy }),
     React.createElement(CopyRow, { label: copy.mobileModelsUrl, value: modelsUrl, copy }),
     React.createElement("div", { className: "dmt-alert" }, copy.mobileSecurityHint),

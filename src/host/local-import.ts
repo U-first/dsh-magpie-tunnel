@@ -210,7 +210,10 @@ export async function importLocalCloudflaredConfig(
       return {
         found: true,
         sourcePath: candidate,
-        detected,
+        detected: {
+          tunnelMode: "named",
+          ...detected,
+        },
         warnings,
       };
     }
@@ -234,6 +237,7 @@ export async function importLocalCloudflaredConfig(
             found: true,
             sourcePath: fullPath,
             detected: {
+              tunnelMode: "named",
               tunnelId: parsed.TunnelID,
               credentialsFile: fullPath,
             },
