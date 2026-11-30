@@ -3,7 +3,6 @@ import { DEFAULT_CONFIG } from "../../src/shared/defaults.js";
 import {
   buildPublicUrl,
   checkConfigCompleteness,
-  extractTryCloudflareUrl,
   normalizeHostname,
   normalizeOriginUrl,
   validateConfigPatch,
@@ -19,12 +18,6 @@ describe("configuration validation and normalization", () => {
     expect(buildPublicUrl("not a host")).toBeNull();
   });
 
-  it("extracts ephemeral TryCloudflare URLs from cloudflared output", () => {
-    const banner = "2026-11-30 INF |  https://gentle-autumn-breeze.trycloudflare.com  |";
-    expect(extractTryCloudflareUrl(banner)).toBe("https://gentle-autumn-breeze.trycloudflare.com");
-    expect(extractTryCloudflareUrl("INF Registered tunnel connection")).toBeNull();
-  });
-
   it("validates originUrl protocol and strips trailing path", () => {
     expect(normalizeOriginUrl("http://127.0.0.1:3425/")).toEqual({
       ok: true,
@@ -34,13 +27,7 @@ describe("configuration validation and normalization", () => {
     expect(normalizeOriginUrl("").ok).toBe(false);
   });
 
-  it("checks mode-aware completeness for quick, token, and named modes", () => {
-    // Quick mode requires zero credentials or hostname
-    expect(checkConfigCompleteness({ ...DEFAULT_CONFIG, tunnelMode: "quick" })).toEqual({
-      complete: true,
-      missing: [],
-    });
-
+  it("checks mode-aware completeness for named and token modes", () => {
     // Token mode requires tunnelToken
     expect(checkConfigCompleteness({ ...DEFAULT_CONFIG, tunnelMode: "token", tunnelToken: "" })).toEqual({
       complete: false,
@@ -105,7 +92,7 @@ describe("configuration validation and normalization", () => {
     }
 
     const bad = validateConfigPatch({
-      tunnelMode: "invalid-mode",
+      tunnelMode: "quick",
       hostname: "invalid_host",
       protocol: "websocket",
       metricsPort: 80,

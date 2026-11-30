@@ -1,6 +1,6 @@
 {
   "name": "dsh-magpie-tunnel",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Lightweight, plug-and-play Cloudflare Tunnel manager for exposing a local Magpie AI gateway to mobile dsh-go clients inside DeepSeek Harness.",
   "license": "MIT",
   "author": "U-first",

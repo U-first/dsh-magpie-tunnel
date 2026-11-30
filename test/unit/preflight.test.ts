@@ -108,19 +108,21 @@ describe("4-gate preflight safety checks", () => {
     expect(badReport.checks.find((c) => c.id === "origin_auth_valid")?.status).toBe("fail");
   });
 
-  it("passes in zero-config quick mode with no credentials or hostname while still enforcing 401 guard", async () => {
+  it("fails Gate 4 with actionable domain-wizard hint when fresh named config is incomplete", async () => {
     const { server, url } = await startMockOrigin(401);
     servers.push(server);
 
     const report = await runPreflight({
       ...DEFAULT_CONFIG,
-      tunnelMode: "quick",
+      tunnelMode: "named",
       originUrl: url,
       metricsPort: 20259,
     });
-    expect(report.ok).toBe(true);
+    expect(report.ok).toBe(false);
     expect(report.checks.find((c) => c.id === "origin_auth_guard")?.status).toBe("pass");
-    expect(report.checks.find((c) => c.id === "config_and_port")?.status).toBe("pass");
+    const cfgCheck = report.checks.find((c) => c.id === "config_and_port");
+    expect(cfgCheck?.status).toBe("fail");
+    expect(cfgCheck?.detail).toMatch(/Cloudflare Domain Wizard/i);
   });
 
   it("validates token mode presence in Gate 4 config_and_port", async () => {

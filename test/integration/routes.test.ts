@@ -154,7 +154,7 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
     };
     expect(stateJson.cookieGateEnforced).toBe(true);
     expect(stateJson.snapshot.phase).toBe("stopped");
-    expect(stateJson.snapshot.tunnelMode).toBe("quick");
+    expect(stateJson.snapshot.tunnelMode).toBe("named");
     expect(stateJson.snapshot.hasMagpieApiKey).toBe(false);
 
     // All mutating or secret-revealing POSTs must be blocked without session cookie

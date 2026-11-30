@@ -2,6 +2,21 @@
 
 All notable changes to `dsh-magpie-tunnel` are documented in this file.
 
+## [0.3.1] - 2026-11-30
+
+### Changed
+- **Removed `quick` (TryCloudflare) Mode**:
+  - Removed anonymous `*.trycloudflare.com` Quick Tunnel mode (frequently blocked by Cloudflare HTTP 429 rate limits).
+  - Brand-new installations now default directly to fixed-domain **`named`** mode (paired with the in-plugin Cloudflare Hosted-Domain Wizard) alongside **`token`** mode.
+  - Persisted `v0.2.0`/`v0.3.0` configs containing `tunnelMode: "quick"` are automatically migrated to `"named"` on load.
+- **Fast-Fail Unconfigured Start**:
+  - Clicking **Start Tunnel** before binding a domain or token now fails immediately with full preflight details pointing to the Domain Wizard (without downloading the 50+ MB sidecar binary first).
+
+### Fixed
+- **Actionable Startup & Crash Error Diagnostics**:
+  - `CloudflaredSidecarEngine` and `LibcfdSidecarEngine` now flush stdout/stderr on process `close`, classify `ERR`/`WRN` log levels accurately, and include the redacted last error line directly in startup failure, timeout, and unexpected-exit errors (instead of only showing `code=1, signal=null`).
+  - `TunnelManager` now includes preflight check `detail` hints in reported start errors.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

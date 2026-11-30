@@ -6,27 +6,22 @@ import { validateConfigPatch, type ValidationResult } from "../shared/validation
 import { resolvePluginPaths, type PluginPaths } from "./paths.js";
 
 /**
- * Migrates legacy v0.1.0 persisted configs (which had no `tunnelMode` field)
- * into explicit `named` mode when Named Tunnel fields are present, while leaving
- * fresh installations in zero-config `quick` mode.
+ * Migrates legacy persisted configs:
+ * - v0.2.0 / v0.3.0 configs using the removed `quick` mode -> `named`
+ * - v0.1.0 configs without `tunnelMode` -> `named`
  */
 function migrateLegacyConfigObject(parsed: unknown): unknown {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return parsed;
   }
   const obj = parsed as Record<string, unknown>;
+  if (obj.tunnelMode === "quick") {
+    return { ...obj, tunnelMode: "named" };
+  }
   if ("tunnelMode" in obj && obj.tunnelMode !== undefined) {
     return obj;
   }
-  const hasNamedFields = Boolean(
-    (typeof obj.tunnelId === "string" && obj.tunnelId.trim()) ||
-      (typeof obj.credentialsFile === "string" && obj.credentialsFile.trim()) ||
-      (typeof obj.hostname === "string" && obj.hostname.trim()),
-  );
-  if (hasNamedFields) {
-    return { ...obj, tunnelMode: "named" };
-  }
-  return obj;
+  return { ...obj, tunnelMode: "named" };
 }
 
 /**

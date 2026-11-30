@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { access, chmod, constants, mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
-import type { BinaryInfo, DownloadProgress, TunnelConfig } from "../../../shared/types.js";
+import { redactSensitive } from "../../../shared/redact.js";
+import type { BinaryInfo, DownloadProgress, LogLevel, TunnelConfig } from "../../../shared/types.js";
 import { terminateProcessTree } from "../../process-reaper.js";
 import { computeFileSha256, parseSha256FromReleaseBody } from "../cloudflared/binary-manager.js";
 import { writeRuntimeConfig } from "../cloudflared/config-gen.js";
@@ -289,12 +290,6 @@ export class LibcfdSidecarEngine implements TunnelEngine {
   }
 
   async start(ctx: EngineStartContext): Promise<EngineRunningHandle> {
-    if (ctx.config.tunnelMode === "quick") {
-      throw new Error(
-        `Phase 3 libcfd sidecar does not support Quick Tunnel mode. Switch engine to "cloudflared" (recommended) for zero-config Quick Tunnels.`,
-      );
-    }
-
     const bin = await this.inspectBinary(ctx.config);
     if (!bin.resolvedPath) {
       throw new Error(
@@ -333,22 +328,34 @@ export class LibcfdSidecarEngine implements TunnelEngine {
 
     let earlyExit: string | null = null;
     let readyConfirmed = false;
+    let lastErrorLine: string | null = null;
+    let lastOutputLine: string | null = null;
 
     const logChunk = (buf: Buffer) => {
       for (const line of buf.toString("utf8").split(/\r?\n/)) {
         const trimmed = line.trim();
-        if (trimmed) ctx.onLog("info", trimmed);
+        if (!trimmed) continue;
+        const level: LogLevel = /\b(?:ERR|FTL)\b|\bfailed\b|\berror\b/i.test(trimmed)
+          ? "error"
+          : /\bWRN\b|\bwarn(?:ing)?\b/i.test(trimmed)
+            ? "warn"
+            : "info";
+        lastOutputLine = trimmed;
+        if (level === "error") lastErrorLine = trimmed;
+        ctx.onLog(level, trimmed);
       }
     };
     child.stdout?.on("data", logChunk);
     child.stderr?.on("data", logChunk);
 
-    child.on("exit", (code, signal) => {
-      const msg = `libcfd-sidecar exited (code=${code ?? "null"}, signal=${signal ?? "null"})`;
-      if (!readyConfirmed) earlyExit = msg;
+    child.on("close", (code, signal) => {
+      const baseMsg = `libcfd-sidecar exited (code=${code ?? "null"}, signal=${signal ?? "null"})`;
+      const reasonRaw = lastErrorLine ?? lastOutputLine;
+      const reason = reasonRaw ? redactSensitive(reasonRaw) : undefined;
+      if (!readyConfirmed) earlyExit = reason ? `${baseMsg}: ${reason}` : baseMsg;
       if (!handle.stopping && readyConfirmed) {
-        ctx.onLog("error", msg);
-        ctx.onUnexpectedExit(code, signal);
+        ctx.onLog("error", reason ? `${baseMsg} — ${reason}` : baseMsg);
+        ctx.onUnexpectedExit(code, signal, reason);
       }
     });
 

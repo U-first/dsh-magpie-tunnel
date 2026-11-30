@@ -85,7 +85,7 @@ describe("TunnelManager full lifecycle integration", () => {
     return mgr;
   }
 
-  it("starts zero-config Quick Tunnel on a fresh PC and captures ephemeral publicUrl", async () => {
+  it("fails fast with actionable wizard guidance when started unconfigured on a fresh PC", async () => {
     const mgr = createManager("normal");
     await mgr.updateConfig({
       originUrl,
@@ -94,16 +94,31 @@ describe("TunnelManager full lifecycle integration", () => {
     });
 
     const startRes = await mgr.start();
-    expect(startRes.ok).toBe(true);
-    expect(startRes.snapshot.phase).toBe("running");
-    expect(startRes.snapshot.tunnelMode).toBe("quick");
-    expect(startRes.snapshot.publicUrl).toBe("https://demo-zero-install.trycloudflare.com");
-    expect(startRes.snapshot.ephemeralPublicUrl).toBe("https://demo-zero-install.trycloudflare.com");
+    expect(startRes.ok).toBe(false);
+    expect(startRes.snapshot.phase).toBe("error");
+    expect(startRes.snapshot.tunnelMode).toBe("named");
+    expect(startRes.error).toMatch(/Missing required tunnel configuration/i);
+    expect(startRes.error).toMatch(/Cloudflare Domain Wizard/i);
+  });
 
-    const stopRes = await mgr.stop();
-    expect(stopRes.ok).toBe(true);
-    expect(stopRes.snapshot.phase).toBe("stopped");
-    expect(stopRes.snapshot.ephemeralPublicUrl).toBeNull();
+  it("surfaces redacted stderr error detail when cloudflared exits prematurely during startup", async () => {
+    const mgr = createManager("crash_early");
+    await mgr.updateConfig({
+      tunnelMode: "named",
+      tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
+      credentialsFile: credsFile,
+      hostname: "magpie.ohmyai.de5.net",
+      originUrl,
+      metricsPort: 20254,
+      readyTimeoutMs: 5_000,
+    });
+
+    const startRes = await mgr.start();
+    expect(startRes.ok).toBe(false);
+    expect(startRes.snapshot.phase).toBe("error");
+    expect(startRes.error).toContain("ERR simulated startup failure with sk-magpie-key-[REDACTED]");
+    expect(startRes.error).not.toContain("earlyLeak123");
+    expect(startRes.snapshot.lastError).toContain("ERR simulated startup failure with sk-magpie-key-[REDACTED]");
   });
 
   it("auto-provisions managed binary when missing on a fresh PC and starts seamlessly", async () => {
@@ -164,6 +179,10 @@ describe("TunnelManager full lifecycle integration", () => {
     activeManagers.push(mgr);
 
     await mgr.updateConfig({
+      tunnelMode: "named",
+      tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
+      credentialsFile: credsFile,
+      hostname: "magpie.ohmyai.de5.net",
       originUrl,
       metricsPort: 20256,
       readyTimeoutMs: 5_000,
@@ -177,7 +196,7 @@ describe("TunnelManager full lifecycle integration", () => {
     expect(downloadHits).toBe(1);
     expect(startRes.ok).toBe(true);
     expect(startRes.snapshot.phase).toBe("running");
-    expect(startRes.snapshot.publicUrl).toBe("https://demo-zero-install.trycloudflare.com");
+    expect(startRes.snapshot.publicUrl).toBe("https://magpie.ohmyai.de5.net");
     expect(startRes.snapshot.binaryInfo?.source).toBe("managed");
     expect(startRes.snapshot.binaryInfo?.version).toBe("2026.11.2");
   });
@@ -262,6 +281,7 @@ describe("TunnelManager full lifecycle integration", () => {
     const snap = await mgr.getSnapshot();
     expect(snap.phase).toBe("error");
     expect(snap.lastError).toMatch(/exited unexpectedly/i);
+    expect(snap.lastError).toContain("ERR simulated unexpected sidecar crash");
   });
 
   it("fails gracefully when Phase 3 libcfd engine binary is not installed and no release URL is set", async () => {

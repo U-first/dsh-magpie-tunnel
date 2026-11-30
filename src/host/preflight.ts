@@ -272,7 +272,6 @@ async function checkConfigAndPort(
   const completeness = checkConfigCompleteness(config);
   if (!completeness.complete) {
     const hintByMode: Record<TunnelConfig["tunnelMode"], string> = {
-      quick: "Ensure originUrl is set (default: http://127.0.0.1:3425).",
       token: "Paste your Cloudflare Dashboard Tunnel Token and ensure originUrl is set.",
       named:
         "Use the in-plugin Cloudflare Domain Wizard to bind your domain, or click Import ~/.cloudflared Config.",
@@ -324,11 +323,9 @@ async function checkConfigAndPort(
     const selectedPort = await findAvailableMetricsPort(config.metricsPort);
     const shifted = selectedPort !== config.metricsPort;
     const modeDetail =
-      config.tunnelMode === "quick"
-        ? `mode=quick (TryCloudflare zero-config), protocol=${config.protocol}`
-        : config.tunnelMode === "token"
-          ? `mode=token (remote-managed), hostname=${config.hostname || "<dashboard>"}, protocol=${config.protocol}`
-          : `mode=named, hostname=${config.hostname}, protocol=${config.protocol}, credentials=OK`;
+      config.tunnelMode === "token"
+        ? `mode=token (remote-managed), hostname=${config.hostname || "<dashboard>"}, protocol=${config.protocol}`
+        : `mode=named, hostname=${config.hostname}, protocol=${config.protocol}, credentials=OK`;
     return {
       selectedPort,
       check: {

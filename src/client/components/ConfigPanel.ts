@@ -294,7 +294,6 @@ export function ConfigPanel(props: ConfigPanelProps) {
 
     React.createElement(MobileConnectCard, {
       publicUrl: snapshot?.publicUrl ?? null,
-      tunnelMode: snapshot?.tunnelMode,
       hasMagpieApiKey: Boolean(snapshot?.hasMagpieApiKey),
       magpieApiKeyPreview: snapshot?.magpieApiKeyPreview ?? null,
       isRunning: phase === "running",
@@ -373,9 +372,8 @@ export function ConfigPanel(props: ConfigPanelProps) {
             onChange: (e: React.ChangeEvent<HTMLSelectElement>) =>
               updateField("tunnelMode", e.target.value as TunnelMode),
           },
-          React.createElement("option", { value: "quick" }, copy.modeLabels.quick),
-          React.createElement("option", { value: "token" }, copy.modeLabels.token),
           React.createElement("option", { value: "named" }, copy.modeLabels.named),
+          React.createElement("option", { value: "token" }, copy.modeLabels.token),
         ),
       ),
       React.createElement("div", { className: "dmt-alert" }, copy.modeHints[draft.tunnelMode]),

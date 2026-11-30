@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { rm } from "node:fs/promises";
-import type { BinaryInfo, DownloadProgress, TunnelConfig } from "../../../shared/types.js";
-import { extractTryCloudflareUrl } from "../../../shared/validation.js";
+import { redactSensitive } from "../../../shared/redact.js";
+import type { BinaryInfo, DownloadProgress, LogLevel, TunnelConfig } from "../../../shared/types.js";
 import { terminateProcessTree } from "../../process-reaper.js";
 import type {
   EngineHealthResult,
@@ -73,10 +73,9 @@ async function fetchReady(
 
 /**
  * Primary production sidecar engine backed by official `cloudflared`.
- * Supports all three modes:
- * - `quick`: zero-config TryCloudflare (`cloudflared tunnel --url <originUrl>`)
+ * Supports both production modes:
+ * - `named`: local credentials JSON + isolated runtime `config.yml` (default)
  * - `token`: remote-managed Cloudflare Dashboard tunnel (`TUNNEL_TOKEN` env var)
- * - `named`: local credentials JSON + isolated runtime `config.yml`
  */
 export class CloudflaredSidecarEngine implements TunnelEngine {
   readonly id = "cloudflared" as const;
@@ -123,7 +122,7 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
   }
 
   async start(ctx: EngineStartContext): Promise<EngineRunningHandle> {
-    const { config, metricsPort, onLog, onUnexpectedExit, onPublicUrl } = ctx;
+    const { config, metricsPort, onLog, onUnexpectedExit } = ctx;
 
     let command: string;
     let prefixArgs: string[] = [];
@@ -160,12 +159,7 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
       ...(this.commandOverride?.env ?? {}),
     };
 
-    if (config.tunnelMode === "quick") {
-      if (config.noTlsVerify) {
-        args.push("--no-tls-verify");
-      }
-      args.push("--url", config.originUrl);
-    } else if (config.tunnelMode === "token") {
+    if (config.tunnelMode === "token") {
       // Never pass tunnel tokens on the command line (visible to ps/Task Manager); use TUNNEL_TOKEN env.
       spawnEnv.TUNNEL_TOKEN = config.tunnelToken;
       args.push("run");
@@ -191,53 +185,89 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
       metricsPort,
       child,
       runtimeConfigPath,
-      publicUrl: null,
       stopping: false,
     };
 
     let earlyExitMessage: string | null = null;
     let spawnError: Error | null = null;
     let readyConfirmed = false;
+    let lastErrorLine: string | null = null;
+    let lastOutputLine: string | null = null;
+    let stdoutRemainder = "";
+    let stderrRemainder = "";
 
-    const handleChunk = (chunk: Buffer, defaultLevel: "info" | "warn") => {
-      const text = chunk.toString("utf8");
-      for (const line of text.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        if (config.tunnelMode === "quick" && !handle.publicUrl) {
-          const quickUrl = extractTryCloudflareUrl(trimmed);
-          if (quickUrl) {
-            handle.publicUrl = quickUrl;
-            onPublicUrl?.(quickUrl);
-            onLog("info", `Quick Tunnel public URL assigned: ${quickUrl}`);
-          }
-        }
-        onLog(defaultLevel, trimmed);
+    const classifyLine = (line: string): LogLevel => {
+      if (/\b(?:ERR|FTL)\b|\bfailed\b|\berror\b/i.test(line)) return "error";
+      if (/\bWRN\b|\bwarn(?:ing)?\b/i.test(line)) return "warn";
+      return "info";
+    };
+
+    const recordLine = (rawLine: string) => {
+      const trimmed = rawLine.trim();
+      if (!trimmed) return;
+      const level = classifyLine(trimmed);
+      lastOutputLine = trimmed;
+      if (level === "error") {
+        lastErrorLine = trimmed;
+      }
+      onLog(level, trimmed);
+    };
+
+    const feedChunk = (chunk: Buffer, stream: "stdout" | "stderr") => {
+      const combined = (stream === "stdout" ? stdoutRemainder : stderrRemainder) + chunk.toString("utf8");
+      const lines = combined.split(/\r?\n/);
+      const remainder = lines.pop() ?? "";
+      if (stream === "stdout") {
+        stdoutRemainder = remainder;
+      } else {
+        stderrRemainder = remainder;
+      }
+      for (const line of lines) {
+        recordLine(line);
       }
     };
 
-    child.stdout?.on("data", (chunk: Buffer) => handleChunk(chunk, "info"));
-    child.stderr?.on("data", (chunk: Buffer) => handleChunk(chunk, "info"));
+    const flushRemainders = () => {
+      if (stdoutRemainder.trim()) {
+        recordLine(stdoutRemainder);
+        stdoutRemainder = "";
+      }
+      if (stderrRemainder.trim()) {
+        recordLine(stderrRemainder);
+        stderrRemainder = "";
+      }
+    };
+
+    child.stdout?.on("data", (chunk: Buffer) => feedChunk(chunk, "stdout"));
+    child.stderr?.on("data", (chunk: Buffer) => feedChunk(chunk, "stderr"));
 
     child.on("error", (err) => {
       spawnError = err;
       onLog("error", `Failed to launch cloudflared process: ${err.message}`);
     });
 
-    child.on("exit", (code, signal) => {
-      const msg = `cloudflared exited (code=${code ?? "null"}, signal=${signal ?? "null"})`;
+    // Use `close` instead of `exit` so all stdout/stderr chunks are flushed before capturing error details.
+    child.on("close", (code, signal) => {
+      flushRemainders();
+      const baseMsg = `cloudflared exited (code=${code ?? "null"}, signal=${signal ?? "null"})`;
+      const reasonRaw = lastErrorLine ?? lastOutputLine;
+      const reason = reasonRaw ? redactSensitive(reasonRaw) : undefined;
       if (!readyConfirmed) {
-        earlyExitMessage = msg;
+        earlyExitMessage = reason ? `${baseMsg}: ${reason}` : baseMsg;
       }
       if (!handle.stopping && readyConfirmed) {
-        onLog("error", `Unexpected sidecar termination: ${msg}`);
-        onUnexpectedExit(code, signal);
+        onLog(
+          "error",
+          reason
+            ? `Unexpected sidecar termination: ${baseMsg} — ${reason}`
+            : `Unexpected sidecar termination: ${baseMsg}`,
+        );
+        onUnexpectedExit(code, signal, reason);
       }
     });
 
-    // Wait for /ready == 200 on local metrics endpoint (and TryCloudflare URL in quick mode)
+    // Wait for /ready == 200 on local metrics endpoint
     const deadline = Date.now() + config.readyTimeoutMs;
-    let firstReadyAt: number | null = null;
 
     while (Date.now() < deadline) {
       if (spawnError) {
@@ -251,18 +281,9 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
 
       const probe = await fetchReady(this.fetchImpl, metricsPort, 1_500);
       if (probe.ok) {
-        if (firstReadyAt === null) {
-          firstReadyAt = Date.now();
-        }
-        const needQuickUrl =
-          config.tunnelMode === "quick" &&
-          !handle.publicUrl &&
-          Date.now() - firstReadyAt < 3_000;
-        if (!needQuickUrl) {
-          readyConfirmed = true;
-          onLog("info", `Tunnel ready on 127.0.0.1:${metricsPort} (${probe.latencyMs}ms)`);
-          return handle;
-        }
+        readyConfirmed = true;
+        onLog("info", `Tunnel ready on 127.0.0.1:${metricsPort} (${probe.latencyMs}ms)`);
+        return handle;
       }
 
       await sleep(this.readyPollIntervalMs);
@@ -271,11 +292,14 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
     // Startup timeout reached — ensure child process is reaped cleanly
     handle.stopping = true;
     await terminateProcessTree(child);
+    flushRemainders();
     if (runtimeConfigPath) {
       await this.cleanupRuntimeConfig(runtimeConfigPath);
     }
+    const reasonRaw = lastErrorLine ?? lastOutputLine;
+    const reasonSuffix = reasonRaw ? ` (last output: ${redactSensitive(reasonRaw)})` : "";
     throw new Error(
-      `Timed out after ${config.readyTimeoutMs}ms waiting for cloudflared /ready on 127.0.0.1:${metricsPort}`,
+      `Timed out after ${config.readyTimeoutMs}ms waiting for cloudflared /ready on 127.0.0.1:${metricsPort}${reasonSuffix}`,
     );
   }
 

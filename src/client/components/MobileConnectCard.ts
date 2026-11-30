@@ -1,10 +1,9 @@
 import React from "react";
-import type { PublicVerifyResult, TunnelMode } from "../../shared/types.js";
+import type { PublicVerifyResult } from "../../shared/types.js";
 import type { CopyDict } from "../i18n.js";
 
 export interface MobileConnectCardProps {
   publicUrl: string | null;
-  tunnelMode?: TunnelMode;
   hasMagpieApiKey: boolean;
   magpieApiKeyPreview: string | null;
   isRunning: boolean;
@@ -54,7 +53,6 @@ function CopyRow(props: { label: string; value: string; copy: CopyDict }) {
 export function MobileConnectCard(props: MobileConnectCardProps) {
   const {
     publicUrl,
-    tunnelMode,
     hasMagpieApiKey,
     magpieApiKeyPreview,
     isRunning,
@@ -87,9 +85,6 @@ export function MobileConnectCard(props: MobileConnectCardProps) {
       "div",
       { className: "dmt-card-title" },
       React.createElement("span", null, copy.sectionMobile),
-      tunnelMode === "quick"
-        ? React.createElement("span", { className: "dmt-badge" }, copy.mobileQuickBadge)
-        : null,
     ),
     React.createElement(CopyRow, { label: copy.mobileBaseUrl, value: baseUrl, copy }),
     React.createElement(CopyRow, { label: copy.mobileModelsUrl, value: modelsUrl, copy }),

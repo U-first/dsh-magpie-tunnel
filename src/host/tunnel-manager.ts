@@ -63,7 +63,6 @@ export class TunnelManager {
   private phase: TunnelPhase = "stopped";
   private handle: EngineRunningHandle | null = null;
   private startedAt: number | null = null;
-  private ephemeralPublicUrl: string | null = null;
   private lastHealthAt: number | null = null;
   private lastLatencyMs: number | null = null;
   private lastError: string | null = null;
@@ -118,12 +117,6 @@ export class TunnelManager {
   }
 
   private resolveEffectivePublicUrl(cfg: TunnelConfig): string | null {
-    if (cfg.tunnelMode === "quick") {
-      return this.ephemeralPublicUrl;
-    }
-    if (cfg.tunnelMode === "token") {
-      return buildPublicUrl(cfg.hostname) ?? this.ephemeralPublicUrl;
-    }
     return buildPublicUrl(cfg.hostname);
   }
 
@@ -166,7 +159,6 @@ export class TunnelManager {
       startedAt: this.startedAt,
       uptimeMs,
       publicUrl: this.resolveEffectivePublicUrl(cfg),
-      ephemeralPublicUrl: this.ephemeralPublicUrl,
       hasTunnelToken: Boolean(cfg.tunnelToken.trim()),
       hasMagpieApiKey: Boolean(cfg.magpieApiKey.trim()),
       magpieApiKeyPreview: maskSecretPreview(cfg.magpieApiKey),
@@ -311,9 +303,30 @@ export class TunnelManager {
 
       const cfg = await this.configStore.load();
       this.lastError = null;
-      this.ephemeralPublicUrl = null;
 
       try {
+        // Check config completeness before downloading a 50+ MB sidecar binary on a brand-new PC.
+        const completeness = checkConfigCompleteness(cfg);
+        if (!completeness.complete) {
+          this.transition("checking");
+          const report = await runPreflight(cfg, this.preflightOptions);
+          this.lastPreflight = report;
+          for (const check of report.checks) {
+            const level =
+              check.status === "fail" ? "error" : check.status === "warn" ? "warn" : "info";
+            this.logs.push(level, "preflight", `[${check.id}] ${check.status.toUpperCase()}: ${check.message}`);
+          }
+          const firstFail =
+            report.checks.find((c) => c.id === "config_and_port" && c.status === "fail") ??
+            report.checks.find((c) => c.status === "fail");
+          const failMsg = firstFail
+            ? firstFail.detail
+              ? `${firstFail.message} — ${firstFail.detail}`
+              : firstFail.message
+            : `Missing required tunnel configuration: ${completeness.missing.join(", ")}`;
+          throw new Error(failMsg);
+        }
+
         const engine = this.getEngine(cfg.engine);
         let binInfo = await this.refreshBinaryInfo(cfg);
 
@@ -356,7 +369,12 @@ export class TunnelManager {
 
         if (!report.ok) {
           const firstFail = report.checks.find((c) => c.status === "fail");
-          throw new Error(firstFail?.message ?? "Preflight safety check failed");
+          const failMsg = firstFail
+            ? firstFail.detail
+              ? `${firstFail.message} — ${firstFail.detail}`
+              : firstFail.message
+            : "Preflight safety check failed";
+          throw new Error(failMsg);
         }
 
         const metricsPort = report.selectedMetricsPort ?? cfg.metricsPort;
@@ -368,17 +386,11 @@ export class TunnelManager {
           onLog: (level, line) => {
             this.logs.push(level, "engine", line);
           },
-          onPublicUrl: (url) => {
-            this.ephemeralPublicUrl = url;
-          },
-          onUnexpectedExit: (code, signal) => {
-            this.handleUnexpectedExit(runningHandle, code, signal);
+          onUnexpectedExit: (code, signal, detail) => {
+            this.handleUnexpectedExit(runningHandle, code, signal, detail);
           },
         });
 
-        if (runningHandle.publicUrl) {
-          this.ephemeralPublicUrl = runningHandle.publicUrl;
-        }
         this.handle = runningHandle;
         this.startedAt = Date.now();
         this.lastHealthAt = this.startedAt;
@@ -401,7 +413,6 @@ export class TunnelManager {
         this.clearHealthLoop();
         this.handle = null;
         this.startedAt = null;
-        this.ephemeralPublicUrl = null;
         if (isCancelled) {
           this.lastError = null;
           if (this.phase !== "stopped") {
@@ -434,7 +445,6 @@ export class TunnelManager {
           this.transition("stopped");
         }
         this.startedAt = null;
-        this.ephemeralPublicUrl = null;
         this.lastLatencyMs = null;
         return { ok: true, snapshot: await this.getSnapshot() };
       }
@@ -452,7 +462,6 @@ export class TunnelManager {
         await engine.stop(activeHandle);
         this.handle = null;
         this.startedAt = null;
-        this.ephemeralPublicUrl = null;
         this.lastLatencyMs = null;
         this.lastError = null;
         this.transition("stopped");
@@ -462,7 +471,6 @@ export class TunnelManager {
         const message = redactSensitive(err instanceof Error ? err.message : String(err));
         this.handle = null;
         this.startedAt = null;
-        this.ephemeralPublicUrl = null;
         this.lastError = message;
         this.transition("error");
         this.logs.push("error", "manager", `Error while stopping tunnel: ${message}`);
@@ -796,7 +804,6 @@ export class TunnelManager {
     this.logs.clear();
     this.lastPreflight = null;
     this.lastError = null;
-    this.ephemeralPublicUrl = null;
     this.cachedBinaryInfo = null;
     this.downloadProgress = createIdleDownloadProgress();
     const config = await this.configStore.load();
@@ -817,14 +824,15 @@ export class TunnelManager {
     exitedHandle: EngineRunningHandle,
     code: number | null,
     signal: NodeJS.Signals | null,
+    detail?: string,
   ): void {
     if (this.handle !== exitedHandle) return;
     this.clearHealthLoop();
     this.handle = null;
     this.startedAt = null;
-    this.ephemeralPublicUrl = null;
     this.lastLatencyMs = null;
-    this.lastError = `Sidecar process exited unexpectedly (code=${code ?? "null"}, signal=${signal ?? "null"})`;
+    const base = `Sidecar process exited unexpectedly (code=${code ?? "null"}, signal=${signal ?? "null"})`;
+    this.lastError = detail ? `${base}: ${redactSensitive(detail)}` : base;
     if (this.phase === "running" || this.phase === "starting") {
       this.transition("error");
     }

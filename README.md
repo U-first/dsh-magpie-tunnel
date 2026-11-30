@@ -17,10 +17,9 @@ Exposes your local **Magpie AI Gateway** (`http://127.0.0.1:3425`) to mobile **`
   - **End-to-End Public Endpoint Verification**: one click tests that your public URL blocks unauthenticated callers (`401/403`) AND accepts your saved Magpie key (`200 OK` + live model count + latency).
 - **True Zero-Install One-Click Startup on Any New PC**:
   - **Auto-Provisioning Sidecar**: clicking **Start Tunnel** (or **Authorize Cloudflare Domain**) automatically downloads the official `cloudflared` binary into `~/.dsh/magpie-tunnel/bin/` if none is present (with live progress, SHA-256 verification, and automatic fallback when GitHub API rate-limits).
-  - **Three Tunnel Modes**:
-    1. **Quick Tunnel (`quick`, default on new installs)**: zero Cloudflare account or domain required—generates an instant `https://*.trycloudflare.com` URL in one click.
+  - **Two Production Tunnel Modes**:
+    1. **Named Tunnel (`named`, default on new installs)**: fixed custom domain via the **in-plugin Domain Wizard** OR one-click import from existing `~/.cloudflared/config.yml`.
     2. **Token Tunnel (`token`)**: paste a single Cloudflare Zero Trust Tunnel Token (`TUNNEL_TOKEN` passed only via process environment, masked in API responses, redacted from logs).
-    3. **Named Tunnel (`named`)**: fixed custom domain via the **in-plugin Domain Wizard** OR one-click import from existing `~/.cloudflared/config.yml`.
 - **Ultra-Lightweight & Zero Runtime Dependencies**: Pure TypeScript/ESM bundle (zero `@deepseek-ai/*` runtime dependencies, ~209 KB total built artifacts—no 50+ MB binary bloated into npm).
 - **One-Click Plug & Play**:
   - Mounts a quick toggle with live status & auto-install progress directly in DSH's `sidebar.footer.action`.
@@ -70,10 +69,11 @@ dsh-magpie-tunnel/
 3. In **Magpie Gateway API Key**, click **Auto-Detect from Local DSH** (or paste your `sk-magpie-key-*`).
 4. Click **Start Tunnel** → use **Verify Public Endpoint E2E** → copy Base URL & API Key into mobile `dsh-go`.
 
-### Path B: Instant Temporary URL (Zero Domain / Zero Account)
+### Path B: Cloudflare Zero Trust Dashboard Token (Multi-PC Fixed Domain)
 
-1. Click **Magpie Tunnel** in the sidebar footer (default `quick` mode).
-2. On first click, the plugin downloads `cloudflared`, runs preflight, and gives you an instant `https://*.trycloudflare.com/v1` endpoint.
+1. In **Tunnel Mode & Advanced Configuration**, select **Token Tunnel**.
+2. Paste your Cloudflare Zero Trust Tunnel Token (and optional hostname display hint) and click **Save Config**.
+3. Click **Start Tunnel** (auto-downloads `cloudflared` if missing).
 
 ### Development & Local Testing
 

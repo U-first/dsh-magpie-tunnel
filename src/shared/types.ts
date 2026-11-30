@@ -12,7 +12,7 @@ export type TunnelPhase =
   | "stopping"
   | "error";
 
-export type TunnelMode = "quick" | "token" | "named";
+export type TunnelMode = "named" | "token";
 
 export type TunnelEngineId = "cloudflared" | "libcfd";
 
@@ -23,7 +23,7 @@ export type BinaryStrategy = "auto" | "managed" | "system";
 export type EdgeIpVersion = "auto" | "4" | "6";
 
 export interface TunnelConfig {
-  /** Connection mode: zero-config quick tunnel, dashboard token, or local named credentials. */
+  /** Connection mode: fixed-domain named tunnel (wizard/local credentials) or dashboard token. */
   tunnelMode: TunnelMode;
   /** Selected sidecar engine implementation. */
   engine: TunnelEngineId;
@@ -193,7 +193,6 @@ export interface TunnelSnapshot {
   startedAt: number | null;
   uptimeMs: number;
   publicUrl: string | null;
-  ephemeralPublicUrl: string | null;
   hasTunnelToken: boolean;
   hasMagpieApiKey: boolean;
   magpieApiKeyPreview: string | null;

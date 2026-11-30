@@ -11,8 +11,11 @@ export interface EngineStartContext {
   config: TunnelConfig;
   metricsPort: number;
   onLog: (level: LogLevel, line: string) => void;
-  onUnexpectedExit: (code: number | null, signal: NodeJS.Signals | null) => void;
-  onPublicUrl?: (url: string) => void;
+  onUnexpectedExit: (
+    code: number | null,
+    signal: NodeJS.Signals | null,
+    detail?: string,
+  ) => void;
 }
 
 export interface EngineRunningHandle {
@@ -21,7 +24,6 @@ export interface EngineRunningHandle {
   metricsPort: number;
   child: ChildProcess;
   runtimeConfigPath?: string;
-  publicUrl?: string | null;
   stopping: boolean;
 }
 

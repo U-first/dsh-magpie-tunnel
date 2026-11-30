@@ -95,7 +95,6 @@ export interface CopyDict {
   mobileApiKeyUnsetHint: string;
   mobileVerifyBtn: string;
   mobileVerifyingBtn: string;
-  mobileQuickBadge: string;
   mobileSecurityHint: string;
   copyBtn: string;
   copiedBtn: string;
@@ -125,17 +124,14 @@ const ZH: CopyDict = {
     error: "异常",
   },
   modeLabels: {
-    quick: "一键临时隧道 (Quick — 零配置免域名，开箱即用)",
-    token: "Token 托管隧道 (Cloudflare Dashboard 远程配置)",
-    named: "固定域名 Named 隧道 (插件向导绑定 / 本地凭证)",
+    named: "固定域名 Named 隧道（推荐：插件向导一键绑定 / 本地凭证）",
+    token: "Token 托管隧道（Cloudflare Zero Trust Dashboard 远程配置）",
   },
   modeHints: {
-    quick:
-      "零配置推荐：无需购买域名、无需登录 Cloudflare。点击「开启公网隧道」会自动下载私有 cloudflared（若缺失）并生成临时 https://*.trycloudflare.com 公网地址（重启后会更换）。",
-    token:
-      "多设备固定域名：在 Cloudflare Zero Trust Dashboard 创建隧道后粘贴 Token 即可在任意新电脑使用固定域名。Token 仅经环境变量传递，绝不出现在命令行或日志中。",
     named:
       "固定自有域名推荐：使用上方「一键绑定 Cloudflare 托管域名」向导即可零命令行完成登录、建隧道与自动 DNS 解析；若本机已有 ~/.cloudflared 也可点击「一键导入」。",
+    token:
+      "多设备固定域名：在 Cloudflare Zero Trust Dashboard 创建隧道后粘贴 Token 即可在任意新电脑使用固定域名。Token 仅经环境变量传递，绝不出现在命令行或日志中。",
   },
   startBtn: "开启公网隧道",
   stopBtn: "停止隧道",
@@ -230,7 +226,6 @@ const ZH: CopyDict = {
     "尚未配置 Magpie 密钥：请在下方「Magpie 网关 API 密钥」卡片输入或一键从本机 DSH 读取。",
   mobileVerifyBtn: "端到端公网连通验证",
   mobileVerifyingBtn: "正在探测公网地址…",
-  mobileQuickBadge: "临时公网地址（重启隧道后会刷新）",
   mobileSecurityHint:
     "安全保护：页面与 GET 状态接口永不暴露明文密钥；点击「复制密钥」仅通过带签名的 GUI 会话 Cookie 按需写入剪贴板。",
   copyBtn: "复制",
@@ -262,17 +257,14 @@ const EN: CopyDict = {
     error: "Error",
   },
   modeLabels: {
-    quick: "Quick Tunnel (Zero-config, no domain needed)",
-    token: "Token Tunnel (Cloudflare Dashboard remote-managed)",
-    named: "Fixed-Domain Named Tunnel (In-plugin Wizard / Local JSON)",
+    named: "Fixed-Domain Named Tunnel (Recommended: In-plugin Wizard / Local JSON)",
+    token: "Token Tunnel (Cloudflare Zero Trust Dashboard remote-managed)",
   },
   modeHints: {
-    quick:
-      "Zero-config default: no domain or Cloudflare account required. Clicking Start auto-downloads a private cloudflared binary if absent and assigns an instant https://*.trycloudflare.com URL.",
-    token:
-      "Best for Dashboard-managed tunnels across PCs: paste your Cloudflare Zero Trust Tunnel Token. Passed solely via TUNNEL_TOKEN env var, never CLI args or logs.",
     named:
       "Recommended for your own Cloudflare-hosted domain: use the in-plugin Domain Wizard above to authorize, create the tunnel, and bind DNS automatically without manual ~/.cloudflared files.",
+    token:
+      "Best for Dashboard-managed tunnels across PCs: paste your Cloudflare Zero Trust Tunnel Token. Passed solely via TUNNEL_TOKEN env var, never CLI args or logs.",
   },
   startBtn: "Start Tunnel",
   stopBtn: "Stop Tunnel",
@@ -367,7 +359,6 @@ const EN: CopyDict = {
     "No Magpie API key configured yet — enter or auto-detect it in the Magpie Gateway API Key card below.",
   mobileVerifyBtn: "Verify Public Endpoint E2E",
   mobileVerifyingBtn: "Probing public endpoint…",
-  mobileQuickBadge: "Ephemeral Quick URL (changes on restart)",
   mobileSecurityHint:
     "Security note: plaintext keys are never shown in DOM or GET /state; Copy Key uses a signed GUI session POST to copy directly to your clipboard.",
   copyBtn: "Copy",

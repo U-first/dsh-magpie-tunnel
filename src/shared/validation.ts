@@ -8,7 +8,7 @@ import type {
   TunnelProtocol,
 } from "./types.js";
 
-const VALID_MODES = new Set<TunnelMode>(["quick", "token", "named"]);
+const VALID_MODES = new Set<TunnelMode>(["named", "token"]);
 const VALID_ENGINES = new Set<TunnelEngineId>(["cloudflared", "libcfd"]);
 const VALID_STRATEGIES = new Set<BinaryStrategy>(["auto", "managed", "system"]);
 const VALID_PROTOCOLS = new Set<TunnelProtocol>(["http2", "quic", "auto"]);
@@ -16,8 +16,6 @@ const VALID_IP_VERSIONS = new Set<EdgeIpVersion>(["auto", "4", "6"]);
 
 const HOSTNAME_RE =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
-
-const TRYCLOUDFLARE_URL_RE = /https:\/\/([a-z0-9-]+\.trycloudflare\.com)\b/i;
 
 const CLOUDFLARE_LOGIN_URL_RE = /(https:\/\/dash\.cloudflare\.com\/argotunnel[^\s"'<>]+)/i;
 
@@ -30,16 +28,6 @@ export function normalizeHostname(raw: string): string {
   const withoutScheme = trimmed.replace(/^https?:\/\//i, "");
   const hostPart = withoutScheme.split(/[/?#]/, 1)[0] ?? "";
   return hostPart.replace(/\.$/, "").replace(/:\d+$/, "").replace(/\.$/, "").toLowerCase();
-}
-
-/**
- * Extracts a TryCloudflare quick tunnel URL from a cloudflared stdout/stderr log line.
- */
-export function extractTryCloudflareUrl(line: string): string | null {
-  if (!line) return null;
-  const match = line.match(TRYCLOUDFLARE_URL_RE);
-  if (!match?.[1]) return null;
-  return `https://${match[1].toLowerCase()}`;
 }
 
 /**
@@ -374,7 +362,6 @@ export function checkConfigCompleteness(config: TunnelConfig): {
     if (!config.credentialsFile.trim()) missing.push("credentialsFile");
     if (!config.hostname.trim() || !isValidHostname(config.hostname)) missing.push("hostname");
   }
-  // `quick` mode requires only `originUrl` (which already defaults to http://127.0.0.1:3425).
 
   return {
     complete: missing.length === 0,
