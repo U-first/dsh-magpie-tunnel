@@ -70,6 +70,8 @@ export class TunnelManager {
   private cachedBinaryInfo: BinaryInfo | null = null;
   private downloadProgress: DownloadProgress = createIdleDownloadProgress();
   private downloadAbort: AbortController | null = null;
+  private activeDownload: { engineId: TunnelEngineId; promise: Promise<BinaryInfo> } | null = null;
+  private disposed = false;
   private healthTimer: NodeJS.Timeout | null = null;
 
   /** Serializes mutating lifecycle operations to eliminate race conditions on rapid clicks. */
@@ -223,6 +225,15 @@ export class TunnelManager {
     };
   }
 
+  private canAutoInstallBinary(cfg: TunnelConfig, engine: TunnelEngine): boolean {
+    return (
+      cfg.autoInstallBinary &&
+      cfg.binaryStrategy !== "system" &&
+      typeof engine.installManagedBinary === "function" &&
+      (cfg.engine === "cloudflared" || Boolean(cfg.libcfdReleaseUrl.trim()))
+    );
+  }
+
   private async runBinaryInstallInternal(
     cfg: TunnelConfig,
     engine: TunnelEngine,
@@ -230,7 +241,10 @@ export class TunnelManager {
     if (!engine.installManagedBinary) {
       throw new Error(`Engine "${cfg.engine}" does not support automatic binary download`);
     }
-    if (this.downloadAbort) {
+    if (this.activeDownload) {
+      if (this.activeDownload.engineId === engine.id) {
+        return this.activeDownload.promise;
+      }
       throw new Error("A binary download is already in progress");
     }
 
@@ -238,23 +252,81 @@ export class TunnelManager {
     this.downloadAbort = controller;
     this.logs.push("info", "binary", `Starting managed binary installation for ${engine.id}...`);
 
+    const downloadEntry: { engineId: TunnelEngineId; promise: Promise<BinaryInfo> } = {
+      engineId: engine.id,
+      promise: Promise.resolve() as unknown as Promise<BinaryInfo>,
+    };
+
+    const downloadPromise = (async () => {
+      try {
+        const info = await engine.installManagedBinary!(
+          (progress) => {
+            this.downloadProgress = progress;
+          },
+          controller.signal,
+          cfg,
+        );
+        this.cachedBinaryInfo = info;
+        this.logs.push(
+          "info",
+          "binary",
+          `Managed binary ready at ${info.resolvedPath ?? info.managedPath} (${info.version ?? "unknown"})`,
+        );
+        return info;
+      } finally {
+        if (this.downloadAbort === controller) {
+          this.downloadAbort = null;
+        }
+        if (this.activeDownload === downloadEntry) {
+          this.activeDownload = null;
+        }
+      }
+    })();
+
+    downloadEntry.promise = downloadPromise;
+    this.activeDownload = downloadEntry;
+    return downloadPromise;
+  }
+
+  /**
+   * Non-blocking bootstrap executed immediately when the plugin is loaded in DSH:
+   *  - If `autoStart` is enabled, runs the full `start()` lifecycle (which also auto-installs if needed).
+   *  - Otherwise, if no local kernel binary is found and `autoInstallBinary` is enabled,
+   *    proactively downloads the managed sidecar binary into `~/.dsh/magpie-tunnel/bin/` in the background
+   *    so brand-new installations are ready immediately without waiting for the first click.
+   */
+  async bootstrapOnLoad(): Promise<void> {
+    if (this.disposed) return;
+    const cfg = await this.configStore.load();
+    if (this.disposed) return;
+
+    if (cfg.autoStart) {
+      await this.start().catch(() => {});
+      return;
+    }
+
+    const engine = this.getEngine(cfg.engine);
+    const binInfo = await this.refreshBinaryInfo(cfg).catch(() => null);
+    if (this.disposed) return;
+    if (binInfo?.resolvedPath) return;
+
+    if (!this.canAutoInstallBinary(cfg, engine)) return;
+
+    this.logs.push(
+      "info",
+      "binary",
+      `No local ${cfg.engine} kernel found on plugin load — automatically downloading managed sidecar binary in background...`,
+    );
     try {
-      const info = await engine.installManagedBinary(
-        (progress) => {
-          this.downloadProgress = progress;
-        },
-        controller.signal,
-        cfg,
-      );
-      this.cachedBinaryInfo = info;
+      await this.runBinaryInstallInternal(cfg, engine);
+    } catch (err) {
+      if (this.disposed) return;
+      const message = redactSensitive(err instanceof Error ? err.message : String(err));
       this.logs.push(
-        "info",
+        "warn",
         "binary",
-        `Managed binary ready at ${info.resolvedPath ?? info.managedPath} (${info.version ?? "unknown"})`,
+        `Background managed binary auto-install did not complete: ${message}`,
       );
-      return info;
-    } finally {
-      this.downloadAbort = null;
     }
   }
 
@@ -754,20 +826,19 @@ export class TunnelManager {
   }
 
   async installManagedBinary(): Promise<{ ok: boolean; error?: string; snapshot: TunnelSnapshot }> {
-    if (this.downloadAbort) {
-      return {
-        ok: false,
-        error: "A binary download is already in progress",
-        snapshot: await this.getSnapshot(),
-      };
-    }
-
     const cfg = await this.configStore.load();
     const engine = this.getEngine(cfg.engine);
     if (!engine.installManagedBinary) {
       return {
         ok: false,
         error: `Engine "${cfg.engine}" does not support automatic binary download`,
+        snapshot: await this.getSnapshot(),
+      };
+    }
+    if (this.activeDownload && this.activeDownload.engineId !== engine.id) {
+      return {
+        ok: false,
+        error: "A binary download is already in progress",
         snapshot: await this.getSnapshot(),
       };
     }
@@ -797,7 +868,11 @@ export class TunnelManager {
   }
 
   async purgeAllData(): Promise<{ ok: boolean; snapshot: TunnelSnapshot; config: TunnelConfig }> {
+    const inflight = this.activeDownload?.promise;
     this.cancelBinaryDownload();
+    if (inflight) {
+      await inflight.catch(() => {});
+    }
     this.wizard.dispose();
     await this.stop();
     await this.configStore.purge();
@@ -815,7 +890,12 @@ export class TunnelManager {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true;
+    const inflight = this.activeDownload?.promise;
     this.cancelBinaryDownload();
+    if (inflight) {
+      await inflight.catch(() => {});
+    }
     this.wizard.dispose();
     await this.stop();
   }

@@ -15,7 +15,9 @@ export function SidebarToggle(props: SidebarToggleProps) {
   const [busy, setBusy] = React.useState(false);
 
   const phase = snapshot?.phase ?? "stopped";
-  const fastPoll = busy || isTransitioningPhase(phase);
+  const dlState = snapshot?.downloadProgress?.state ?? "idle";
+  const isDownloading = dlState === "downloading" || dlState === "verifying";
+  const fastPoll = busy || isDownloading || isTransitioningPhase(phase);
 
   React.useEffect(() => {
     let alive = true;
@@ -60,13 +62,17 @@ export function SidebarToggle(props: SidebarToggleProps) {
     }
   };
 
+  const showingInstall = phase === "installing" || isDownloading;
   const installPct =
-    phase === "installing" &&
+    showingInstall &&
     snapshot?.downloadProgress?.percent !== null &&
     snapshot?.downloadProgress?.percent !== undefined
       ? ` ${snapshot.downloadProgress.percent}%`
       : "";
-  const phaseLabel = `${copy.phaseLabels[phase]}${installPct}`;
+  const visualPhase = isDownloading && phase === "stopped" ? "installing" : phase;
+  const phaseLabel = showingInstall
+    ? `${copy.phaseLabels.installing}${installPct}`
+    : copy.phaseLabels[phase];
 
   const tooltip = snapshot?.lastError
     ? `${copy.sidebarLabel}: ${snapshot.lastError}`
@@ -85,7 +91,7 @@ export function SidebarToggle(props: SidebarToggleProps) {
         void onToggle();
       },
     },
-    React.createElement("span", { className: "dmt-dot", "data-phase": phase }),
+    React.createElement("span", { className: "dmt-dot", "data-phase": visualPhase }),
     React.createElement(TunnelIcon, { size: 15 }),
     React.createElement("span", null, copy.sidebarLabel),
     React.createElement("span", { className: "dmt-sidebar-phase" }, phaseLabel),

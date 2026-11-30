@@ -2,6 +2,23 @@
 
 All notable changes to `dsh-magpie-tunnel` are documented in this file.
 
+## [0.3.3] - 2026-11-30
+
+### Changed
+- **Unified 3-Step Setup Wizard**:
+  - Moved **Add Magpie Gateway API Key** directly into **Step 3** of the onboarding wizard (`DomainWizardCard`), forming a single clear flow: Step 1 (Authorize Cloudflare Domain) → Step 2 (Create Tunnel & Bind DNS) → Step 3 (Add / Auto-Detect Magpie Gateway API Key).
+- **Cross-Device & Mainstream Client Positioning**:
+  - Broadened plugin UI copy (`src/client/i18n.ts`), package metadata (`package.json`), and bilingual documentation (`README.md` + `README.en.md`) from mobile `dsh-go`-only wording to general cross-network HTTPS forwarding of local Magpie / OpenAI-compatible AI gateways to any device and client (Cherry Studio, ChatBox, Cursor, Cline, LobeChat, Open WebUI, mobile `dsh-go`, and OpenAI SDKs).
+
+## [0.3.2] - 2026-11-30
+
+### Added
+- **Automatic Kernel Installation on Plugin Load (`bootstrapOnLoad`)**:
+  - When the plugin is installed and loaded in DSH on a machine without a local `cloudflared` binary (and `autoInstallBinary` is enabled), `TunnelManager.bootstrapOnLoad()` immediately downloads the official private `cloudflared` sidecar into `~/.dsh/magpie-tunnel/bin/` in the background with SHA-256 verification.
+  - Concurrent callers (`bootstrapOnLoad`, manual download button, Cloudflare Domain Wizard, and `start()`) share and deduplicate the single in-flight download promise instead of spawning duplicate transfers or failing with conflict errors.
+  - Both the Sidebar quick toggle and the top Status Card display live background installation progress (`Installing binary XX%`) with an inline cancel button and download error reporting.
+  - `purgeAllData()` and `dispose()` cancel and await any active download before deleting files to prevent Windows file-lock errors.
+
 ## [0.3.1] - 2026-11-30
 
 ### Changed

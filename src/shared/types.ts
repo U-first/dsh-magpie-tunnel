@@ -39,7 +39,7 @@ export interface TunnelConfig {
   libcfdReleaseUrl: string;
   /** Cloudflare Dashboard remote-managed tunnel token (passed via TUNNEL_TOKEN env, never CLI args). */
   tunnelToken: string;
-  /** Optional local Magpie gateway API key for end-to-end verification and mobile copy card (masked in GET APIs). */
+  /** Optional local Magpie gateway API key for end-to-end verification and cross-device endpoint copy card (masked in GET APIs). */
   magpieApiKey: string;
   /** Cloudflare Named Tunnel UUID or name (used in 'named' mode). */
   tunnelId: string;

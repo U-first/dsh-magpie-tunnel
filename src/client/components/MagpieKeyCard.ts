@@ -6,6 +6,8 @@ export interface MagpieKeyCardProps {
   magpieApiKeyPreview: string | null;
   busyAction: string | null;
   copy: CopyDict;
+  asStep?: boolean;
+  stepTitle?: string;
   onSaveKey: (apiKey: string) => Promise<boolean>;
   onDetectKey: () => void;
   onClearKey: () => void;
@@ -17,6 +19,8 @@ export function MagpieKeyCard(props: MagpieKeyCardProps) {
     magpieApiKeyPreview,
     busyAction,
     copy,
+    asStep = false,
+    stepTitle,
     onSaveKey,
     onDetectKey,
     onClearKey,
@@ -33,29 +37,40 @@ export function MagpieKeyCard(props: MagpieKeyCardProps) {
     }
   };
 
-  return React.createElement(
-    "section",
-    { className: "dmt-card" },
+  const statusBadge = React.createElement(
+    "span",
+    { className: "dmt-badge" },
+    React.createElement("span", {
+      className: "dmt-dot",
+      "data-phase": hasMagpieApiKey ? "running" : "stopped",
+    }),
     React.createElement(
-      "div",
-      { className: "dmt-card-title" },
-      React.createElement("span", null, copy.sectionMagpieKey),
-      React.createElement(
-        "span",
-        { className: "dmt-badge" },
-        React.createElement("span", {
-          className: "dmt-dot",
-          "data-phase": hasMagpieApiKey ? "running" : "stopped",
-        }),
-        React.createElement(
-          "span",
-          null,
-          hasMagpieApiKey
-            ? `${copy.magpieKeySavedBadge}${magpieApiKeyPreview ? ` (${magpieApiKeyPreview})` : ""}`
-            : copy.magpieKeyUnsetBadge,
-        ),
-      ),
+      "span",
+      null,
+      hasMagpieApiKey
+        ? `${copy.magpieKeySavedBadge}${magpieApiKeyPreview ? ` (${magpieApiKeyPreview})` : ""}`
+        : copy.magpieKeyUnsetBadge,
     ),
+  );
+
+  const headerNode = asStep
+    ? React.createElement(
+        "div",
+        { className: "dmt-card-title" },
+        React.createElement("div", { className: "dmt-step-title" }, stepTitle ?? copy.wizardStep3Title),
+        statusBadge,
+      )
+    : React.createElement(
+        "div",
+        { className: "dmt-card-title" },
+        React.createElement("span", null, copy.sectionMagpieKey),
+        statusBadge,
+      );
+
+  return React.createElement(
+    asStep ? "div" : "section",
+    { className: asStep ? "dmt-step-box" : "dmt-card" },
+    headerNode,
     React.createElement("div", { className: "dmt-alert" }, copy.magpieKeyIntro),
     React.createElement(
       "label",

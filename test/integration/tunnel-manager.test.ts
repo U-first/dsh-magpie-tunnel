@@ -201,6 +201,112 @@ describe("TunnelManager full lifecycle integration", () => {
     expect(startRes.snapshot.binaryInfo?.version).toBe("2026.11.2");
   });
 
+  it("auto-installs managed binary immediately on plugin load via bootstrapOnLoad() and deduplicates concurrent installs", async () => {
+    const payload = Buffer.from("fake-bootstrap-cloudflared-binary-v2026");
+    const sha256 = createHash("sha256").update(payload).digest("hex");
+    const assetName = "cloudflared-windows-amd64.exe";
+    let downloadHits = 0;
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("api.github.com")) {
+        return new Response(
+          JSON.stringify({
+            tag_name: "2026.11.2",
+            body: `${assetName}: ${sha256}`,
+            assets: [
+              {
+                name: assetName,
+                browser_download_url: "https://example.invalid/cloudflared.exe",
+                size: payload.byteLength,
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      downloadHits += 1;
+      await new Promise((r) => setTimeout(r, 80));
+      return new Response(payload, {
+        status: 200,
+        headers: { "content-length": String(payload.byteLength) },
+      });
+    };
+
+    const freshDataDir = path.join(tmpDataDir, "bootstrap-pc-data");
+    const engine = new CloudflaredSidecarEngine({
+      binDir: path.join(freshDataDir, "bin"),
+      runtimeDir: path.join(freshDataDir, "runtime"),
+      binaryManagerOptions: {
+        platform: "win32",
+        arch: "x64",
+        fetchImpl: fakeFetch,
+        systemFinder: async () => null,
+        versionProber: async () => "2026.11.2",
+      },
+      commandOverride: {
+        command: process.execPath,
+        prefixArgs: [FAKE_SCRIPT],
+        env: { FAKE_MODE: "normal" },
+      },
+      readyPollIntervalMs: 80,
+    });
+    engine.inspectBinary = (cfg) => engine.binaryManager.inspect(cfg);
+
+    const mgr = new TunnelManager({
+      dataDir: freshDataDir,
+      engines: new Map<TunnelEngineId, TunnelEngine>([["cloudflared", engine]]),
+    });
+    activeManagers.push(mgr);
+
+    // Even with zero user config and autoStart=false, bootstrapOnLoad() fetches the kernel immediately
+    // and deduplicates with any concurrent installManagedBinary() call.
+    const [_, manualRes] = await Promise.all([mgr.bootstrapOnLoad(), mgr.installManagedBinary()]);
+    expect(downloadHits).toBe(1);
+    expect(manualRes.ok).toBe(true);
+
+    const snap = await mgr.getSnapshot({ refreshBinary: true });
+    expect(snap.phase).toBe("stopped");
+    expect(snap.binaryInfo?.source).toBe("managed");
+    expect(snap.binaryInfo?.version).toBe("2026.11.2");
+    expect(snap.downloadProgress.state).toBe("done");
+  });
+
+  it("skips background binary auto-install on load when autoInstallBinary is disabled", async () => {
+    let fetchHits = 0;
+    const fakeFetch: typeof fetch = async () => {
+      fetchHits += 1;
+      return new Response("", { status: 500 });
+    };
+
+    const freshDataDir = path.join(tmpDataDir, "bootstrap-disabled-data");
+    const engine = new CloudflaredSidecarEngine({
+      binDir: path.join(freshDataDir, "bin"),
+      runtimeDir: path.join(freshDataDir, "runtime"),
+      binaryManagerOptions: {
+        platform: "win32",
+        arch: "x64",
+        fetchImpl: fakeFetch,
+        systemFinder: async () => null,
+        versionProber: async () => null,
+      },
+    });
+    engine.inspectBinary = (cfg) => engine.binaryManager.inspect(cfg);
+
+    const mgr = new TunnelManager({
+      dataDir: freshDataDir,
+      engines: new Map<TunnelEngineId, TunnelEngine>([["cloudflared", engine]]),
+    });
+    activeManagers.push(mgr);
+
+    await mgr.updateConfig({ autoInstallBinary: false });
+    await mgr.bootstrapOnLoad();
+
+    expect(fetchHits).toBe(0);
+    const snap = await mgr.getSnapshot({ refreshBinary: true });
+    expect(snap.binaryInfo?.source).toBe("missing");
+  });
+
   it("starts Token Tunnel via TUNNEL_TOKEN env var and masks/redacts the secret everywhere", async () => {
     const mgr = createManager("normal");
     const secretToken = "eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJhYmNkZWZnaGlqa2xtbm9wIiwicyI6InNlY3JldF92YWx1ZSJ9";

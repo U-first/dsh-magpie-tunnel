@@ -36,6 +36,7 @@ export interface CopyDict {
   wizardIntro: string;
   wizardStep1Title: string;
   wizardStep2Title: string;
+  wizardStep3Title: string;
   wizardAuthIdle: string;
   wizardAuthAuthorizing: string;
   wizardAuthPlugin: string;
@@ -111,7 +112,7 @@ export interface CopyDict {
 const ZH: CopyDict = {
   pluginTitle: "Magpie 公网隧道",
   pluginSubtitle:
-    "零依赖一键启停 Cloudflare Tunnel：内置域名绑定向导与 Magpie 网关密钥管理，新电脑无需手动配置 ~/.cloudflared，自动下载私有内核并安全暴露本地 Magpie 供手机 dsh-go 直连。",
+    "零依赖一键启停 Cloudflare Tunnel：内置三步向导（授权域名、建隧道写 DNS、配置网关密钥），将本机 Magpie / OpenAI 兼容模型接口通过 HTTPS 安全转发至跨网络的任意设备，支持 Cherry Studio、ChatBox、Cursor、LobeChat、Open WebUI 及移动端 dsh-go 等客户端直连。",
   settingsNav: "Magpie 隧道",
   sidebarLabel: "Magpie 隧道",
   phaseLabels: {
@@ -129,7 +130,7 @@ const ZH: CopyDict = {
   },
   modeHints: {
     named:
-      "固定自有域名推荐：使用上方「一键绑定 Cloudflare 托管域名」向导即可零命令行完成登录、建隧道与自动 DNS 解析；若本机已有 ~/.cloudflared 也可点击「一键导入」。",
+      "固定自有域名推荐：使用上方「三步快速配置向导」即可零命令行完成登录、建隧道与自动 DNS 解析；若本机已有 ~/.cloudflared 也可点击「一键导入」。",
     token:
       "多设备固定域名：在 Cloudflare Zero Trust Dashboard 创建隧道后粘贴 Token 即可在任意新电脑使用固定域名。Token 仅经环境变量传递，绝不出现在命令行或日志中。",
   },
@@ -148,19 +149,20 @@ const ZH: CopyDict = {
   purgeConfirm:
     "确认停止隧道并删除 ~/.dsh/magpie-tunnel/ 下的配置、授权证书、隧道凭证与私有内核？此操作不可撤销。",
   sectionStatus: "运行状态与一键控制",
-  sectionDomainWizard: "一键绑定 Cloudflare 托管域名（新用户零文件配置）",
+  sectionDomainWizard: "三步快速配置向导（域名绑定 + 网关密钥）",
   sectionMagpieKey: "Magpie 网关 API 密钥",
   sectionConfig: "隧道连接模式与高级配置",
   sectionBinary: "Sidecar 内核管理",
-  sectionMobile: "手机 dsh-go 接入信息与公网验证",
+  sectionMobile: "跨设备接入地址与端到端公网验证",
   sectionPreflight: "四项防裸奔安全预检",
   sectionLogs: "实时脱敏日志",
   sectionDanger: "零残留清理（危险区）",
   wizardBadgeNewUser: "无需手动配置 ~/.cloudflared",
   wizardIntro:
-    "如果你已经在 Cloudflare 托管了自己的域名但本机没有任何 cloudflared 配置文件，只需两步即可在插件内自动完成浏览器授权、创建专属隧道、写入凭证并自动添加 Cloudflare DNS CNAME 记录。",
+    "如果你已经在 Cloudflare 托管了自己的域名但本机没有任何 cloudflared 配置文件，按以下三步即可完成浏览器授权、自动创建专属隧道与 DNS 解析，并配置网关 API 密钥，让跨网络任意设备安全调用本机模型。",
   wizardStep1Title: "步骤 1：浏览器授权 Cloudflare 域名",
   wizardStep2Title: "步骤 2：填写 Cloudflare 托管域名并自动创建隧道 + DNS",
+  wizardStep3Title: "步骤 3：添加 Magpie 网关 API 密钥（可选，推荐）",
   wizardAuthIdle: "未授权 Cloudflare 账号",
   wizardAuthAuthorizing: "等待浏览器完成 Cloudflare 授权…",
   wizardAuthPlugin: "已授权（插件独立证书）",
@@ -184,7 +186,7 @@ const ZH: CopyDict = {
   wizardProvisionSuccess:
     "域名与隧道已绑定并写入插件配置！现在直接点击上方「开启公网隧道」即可上线。",
   magpieKeyIntro:
-    "用于安全预检自动校验本地 Magpie 密钥是否有效、公网连通测试以及手机端 dsh-go 一键复制。密钥仅保存在 ~/.dsh/magpie-tunnel/config.json，GET 接口与日志永不回显明文。",
+    "配置后可用于第 4 项安全预检、端到端公网连通测试，以及向 Cherry Studio、ChatBox、Cursor、LobeChat、Open WebUI、移动端 dsh-go 等客户端一键复制密钥。密钥仅保存在 ~/.dsh/magpie-tunnel/config.json，GET 接口与日志永不回显明文。",
   magpieKeyLabel: "Magpie 网关 API Key",
   magpieKeyPlaceholder: "粘贴 sk-magpie-key-... 或点击下方「从本机 DSH 自动读取」",
   magpieKeySavedHint: "已安全保存（留空保存将保留原密钥，不会明文回显）",
@@ -204,7 +206,7 @@ const ZH: CopyDict = {
   clearTokenBtn: "清除已存 Token",
   fieldHostnameOptional: "固定域名显示提示（可选，仅用于生成复制地址）",
   fieldAutoInstallBinary:
-    "本地无 cloudflared 时，点击开启或绑定域名自动下载私有内核（新电脑零安装推荐）",
+    "插件加载或启动时若本机无 cloudflared，后台自动下载官方私有内核（新电脑开箱即用推荐）",
   fieldEngine: "隧道引擎",
   fieldBinaryStrategy: "二进制策略",
   fieldCustomBinary: "自定义 cloudflared 路径（可选）",
@@ -218,12 +220,12 @@ const ZH: CopyDict = {
   fieldMetricsPort: "本地探活端口",
   fieldAutoStart: "DSH 启动时自动开启隧道（默认关闭以减少公网暴露）",
   fieldAllowInsecure: "危险：允许跳过本地 401 鉴权阻断（仅调试用）",
-  mobileBaseUrl: "dsh-go API Base URL",
+  mobileBaseUrl: "OpenAI 兼容 API Base URL（Cherry Studio / ChatBox / Cursor / dsh-go 等通用）",
   mobileModelsUrl: "模型列表校验地址",
   mobileApiKeyLabel: "Magpie 网关密钥（按需鉴权复制，页面不展示明文）",
   mobileApiKeyCopyBtn: "复制密钥",
   mobileApiKeyUnsetHint:
-    "尚未配置 Magpie 密钥：请在下方「Magpie 网关 API 密钥」卡片输入或一键从本机 DSH 读取。",
+    "尚未配置 Magpie 密钥：请在下方快速配置向导的「步骤 3」输入或一键从本机 DSH 自动读取。",
   mobileVerifyBtn: "端到端公网连通验证",
   mobileVerifyingBtn: "正在探测公网地址…",
   mobileSecurityHint:
@@ -234,7 +236,7 @@ const ZH: CopyDict = {
   binaryFound: "就绪",
   binaryMissing: "尚未下载本地内核",
   binaryAutoProvisionHint:
-    "已开启自动下载：直接点击「开启公网隧道」或「浏览器授权 Cloudflare 域名」将自动拉取官方私有内核。",
+    "已开启自动下载：插件安装加载后会自动拉取官方私有内核；若上次下载失败或被取消，点击下方按钮即可重试。",
   uptimeLabel: "已运行",
   pidLabel: "进程 PID",
   latencyLabel: "探活延迟",
@@ -244,7 +246,7 @@ const ZH: CopyDict = {
 const EN: CopyDict = {
   pluginTitle: "Magpie Public Tunnel",
   pluginSubtitle:
-    "Zero-install one-click Cloudflare Tunnel toggle with built-in hosted-domain onboarding wizard and Magpie gateway API key management for mobile dsh-go.",
+    "Zero-install Cloudflare Tunnel manager with a 3-step setup wizard: securely forward your local Magpie / OpenAI-compatible AI gateway over HTTPS to any device across networks (Cherry Studio, ChatBox, Cursor, LobeChat, Open WebUI, mobile dsh-go, and more).",
   settingsNav: "Magpie Tunnel",
   sidebarLabel: "Magpie Tunnel",
   phaseLabels: {
@@ -262,7 +264,7 @@ const EN: CopyDict = {
   },
   modeHints: {
     named:
-      "Recommended for your own Cloudflare-hosted domain: use the in-plugin Domain Wizard above to authorize, create the tunnel, and bind DNS automatically without manual ~/.cloudflared files.",
+      "Recommended for your own Cloudflare-hosted domain: use the 3-Step Quick Setup Wizard above to authorize, create the tunnel, bind DNS, and save your API key without manual ~/.cloudflared files.",
     token:
       "Best for Dashboard-managed tunnels across PCs: paste your Cloudflare Zero Trust Tunnel Token. Passed solely via TUNNEL_TOKEN env var, never CLI args or logs.",
   },
@@ -281,19 +283,20 @@ const EN: CopyDict = {
   purgeConfirm:
     "Stop the tunnel and delete all configuration, auth certs, tunnel credentials, and managed binaries under ~/.dsh/magpie-tunnel/?",
   sectionStatus: "Status & One-Click Control",
-  sectionDomainWizard: "One-Click Cloudflare Hosted Domain Setup (No ~/.cloudflared Needed)",
+  sectionDomainWizard: "3-Step Quick Setup Wizard (Domain + DNS + API Key)",
   sectionMagpieKey: "Magpie Gateway API Key",
   sectionConfig: "Tunnel Mode & Advanced Configuration",
   sectionBinary: "Sidecar Engine Binary",
-  sectionMobile: "Mobile dsh-go Endpoint & Live Verification",
+  sectionMobile: "Cross-Device API Endpoint & Live Verification",
   sectionPreflight: "4-Gate Security Preflight",
   sectionLogs: "Redacted Runtime Logs",
   sectionDanger: "Zero-Residue Cleanup",
   wizardBadgeNewUser: "Zero manual files",
   wizardIntro:
-    "Already have a domain on Cloudflare DNS without any local cloudflared files? Complete browser authorization and enter your hostname below — the plugin automatically creates the Named Tunnel, stores isolated credentials, and routes Cloudflare DNS.",
+    "Already have a domain on Cloudflare DNS without any local cloudflared files? Complete these 3 steps to authorize in your browser, auto-create the Named Tunnel + DNS record, and store your Magpie Gateway API Key for any remote client.",
   wizardStep1Title: "Step 1: Authorize Your Cloudflare Domain in Browser",
   wizardStep2Title: "Step 2: Enter Cloudflare-Hosted Hostname & Provision Tunnel + DNS",
+  wizardStep3Title: "Step 3: Add Magpie Gateway API Key (Optional, Recommended)",
   wizardAuthIdle: "Not authorized yet",
   wizardAuthAuthorizing: "Waiting for browser authorization…",
   wizardAuthPlugin: "Authorized (plugin-isolated cert)",
@@ -317,7 +320,7 @@ const EN: CopyDict = {
   wizardProvisionSuccess:
     "Domain bound and saved to plugin config! Click Start Tunnel above to go live.",
   magpieKeyIntro:
-    "Used for Gate 4 authenticated preflight checks, live public verification, and one-click clipboard copy for mobile dsh-go. Stored locally in ~/.dsh/magpie-tunnel/config.json and never returned in GET APIs or logs.",
+    "Used for Gate 4 authenticated preflight checks, live public E2E verification, and one-click clipboard copy into Cherry Studio, ChatBox, Cursor, LobeChat, Open WebUI, mobile dsh-go, or any OpenAI-compatible client. Stored locally in ~/.dsh/magpie-tunnel/config.json and never returned in GET APIs or logs.",
   magpieKeyLabel: "Magpie Gateway API Key",
   magpieKeyPlaceholder: "Paste sk-magpie-key-... or click Auto-Detect from DSH",
   magpieKeySavedHint: "Key stored securely (leave blank when saving to keep current key)",
@@ -337,7 +340,7 @@ const EN: CopyDict = {
   clearTokenBtn: "Clear Stored Token",
   fieldHostnameOptional: "Fixed Hostname Display Hint (optional, for copy card)",
   fieldAutoInstallBinary:
-    "Auto-download private cloudflared binary when missing (recommended for fresh PCs)",
+    "Auto-download private cloudflared binary in background on plugin load when missing (recommended)",
   fieldEngine: "Tunnel Engine",
   fieldBinaryStrategy: "Binary Strategy",
   fieldCustomBinary: "Custom cloudflared Path (optional)",
@@ -351,12 +354,12 @@ const EN: CopyDict = {
   fieldMetricsPort: "Local Metrics Port",
   fieldAutoStart: "Auto-start tunnel on DSH boot (off by default for safety)",
   fieldAllowInsecure: "Danger: bypass local 401 auth guard (debug only)",
-  mobileBaseUrl: "dsh-go API Base URL",
+  mobileBaseUrl: "OpenAI-Compatible API Base URL (Cherry Studio, ChatBox, Cursor, dsh-go, etc.)",
   mobileModelsUrl: "Models Probe URL",
   mobileApiKeyLabel: "Magpie Gateway API Key (cookie-authenticated on-demand copy)",
   mobileApiKeyCopyBtn: "Copy Key",
   mobileApiKeyUnsetHint:
-    "No Magpie API key configured yet — enter or auto-detect it in the Magpie Gateway API Key card below.",
+    "No Magpie API key configured yet — enter or auto-detect it in Step 3 of the Setup Wizard below.",
   mobileVerifyBtn: "Verify Public Endpoint E2E",
   mobileVerifyingBtn: "Probing public endpoint…",
   mobileSecurityHint:
@@ -367,7 +370,7 @@ const EN: CopyDict = {
   binaryFound: "Ready",
   binaryMissing: "Local binary not installed yet",
   binaryAutoProvisionHint:
-    "Auto-install is enabled: clicking Start Tunnel or Authorize Cloudflare Domain will automatically fetch the official private binary.",
+    "Auto-install is enabled: the plugin fetches the official private binary automatically on load; click below to retry if cancelled or offline.",
   uptimeLabel: "Uptime",
   pidLabel: "PID",
   latencyLabel: "Probe",

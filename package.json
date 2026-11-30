@@ -1,7 +1,7 @@
 {
   "name": "dsh-magpie-tunnel",
-  "version": "0.3.1",
-  "description": "Lightweight, plug-and-play Cloudflare Tunnel manager for exposing a local Magpie AI gateway to mobile dsh-go clients inside DeepSeek Harness.",
+  "version": "0.3.3",
+  "description": "Expose your local Magpie / OpenAI-compatible AI gateway over HTTPS via Cloudflare Tunnel to any device across networks — works with Cherry Studio, ChatBox, Cursor, LobeChat, Open WebUI, mobile dsh-go, and more.",
   "license": "MIT",
   "author": "U-first",
   "type": "module",
@@ -15,6 +15,7 @@
     "lib",
     "cordis.patch.yml",
     "README.md",
+    "README.en.md",
     "DESIGN.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -26,6 +27,10 @@
     "magpie",
     "cloudflare-tunnel",
     "cloudflared",
+    "openai-compatible",
+    "cherry-studio",
+    "chatbox",
+    "cursor",
     "dsh-go",
     "tunnel"
   ],
@@ -34,6 +39,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "prepare": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

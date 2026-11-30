@@ -95,6 +95,17 @@ function registerReadOnlyStatusTool(
               `- magpieApiKey: ${snapshot.hasMagpieApiKey ? `configured (${snapshot.magpieApiKeyPreview ?? "masked"})` : "not configured"}`,
               `- binary: ${snapshot.binaryInfo?.source ?? "unknown"} (${snapshot.binaryInfo?.version ?? "n/a"})`,
             ];
+            if (snapshot.downloadProgress && snapshot.downloadProgress.state !== "idle") {
+              const pct =
+                snapshot.downloadProgress.percent !== null &&
+                snapshot.downloadProgress.percent !== undefined
+                  ? ` ${snapshot.downloadProgress.percent}%`
+                  : "";
+              const msg = snapshot.downloadProgress.message
+                ? ` — ${snapshot.downloadProgress.message}`
+                : "";
+              lines.push(`- download: ${snapshot.downloadProgress.state}${pct}${msg}`);
+            }
             if (snapshot.lastError) {
               lines.push(`- lastError: ${snapshot.lastError}`);
             }
@@ -140,14 +151,7 @@ export function apply(ctx: CordisContextLike): void {
 
     registerReadOnlyStatusTool(ctx, manager, warn);
 
-    void manager
-      .getConfig()
-      .then((cfg) => {
-        if (cfg.autoStart) {
-          void manager.start().catch(() => {});
-        }
-      })
-      .catch(() => {});
+    void manager.bootstrapOnLoad().catch(() => {});
 
     const cleanup = () => {
       void manager.dispose().catch(() => {});

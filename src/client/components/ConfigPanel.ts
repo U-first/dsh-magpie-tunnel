@@ -17,7 +17,6 @@ import { formatUptime, type CopyDict } from "../i18n.js";
 import { TunnelIcon } from "../icons.js";
 import { DomainWizardCard } from "./DomainWizardCard.js";
 import { LogDrawer } from "./LogDrawer.js";
-import { MagpieKeyCard } from "./MagpieKeyCard.js";
 import { MobileConnectCard } from "./MobileConnectCard.js";
 
 export interface ConfigPanelProps {
@@ -182,8 +181,17 @@ export function ConfigPanel(props: ConfigPanelProps) {
         React.createElement(
           "span",
           { className: "dmt-badge" },
-          React.createElement("span", { className: "dmt-dot", "data-phase": phase }),
-          React.createElement("strong", null, copy.phaseLabels[phase]),
+          React.createElement("span", {
+            className: "dmt-dot",
+            "data-phase": isDownloading && phase === "stopped" ? "installing" : phase,
+          }),
+          React.createElement(
+            "strong",
+            null,
+            isDownloading && phase === "stopped"
+              ? copy.phaseLabels.installing
+              : copy.phaseLabels[phase],
+          ),
         ),
         snapshot?.tunnelMode
           ? React.createElement("span", { className: "dmt-badge" }, snapshot.tunnelMode.toUpperCase())
@@ -206,14 +214,31 @@ export function ConfigPanel(props: ConfigPanelProps) {
             )
           : null,
       ),
-      phase === "installing" && snapshot?.downloadProgress
+      (phase === "installing" || isDownloading) && snapshot?.downloadProgress
         ? React.createElement(
             "div",
             { className: "dmt-field" },
             React.createElement(
-              "span",
-              { className: "dmt-label" },
-              `${snapshot.downloadProgress.message ?? ""} (${snapshot.downloadProgress.percent ?? 0}%)`,
+              "div",
+              { className: "dmt-row" },
+              React.createElement(
+                "span",
+                { className: "dmt-label" },
+                `${snapshot.downloadProgress.message ?? ""} (${snapshot.downloadProgress.percent ?? 0}%)`,
+              ),
+              phase !== "installing"
+                ? React.createElement(
+                    "button",
+                    {
+                      type: "button",
+                      className: "dmt-btn dmt-btn-danger",
+                      onClick: () => {
+                        void runAction("cancel-download", () => tunnelApi.cancelBinaryInstall());
+                      },
+                    },
+                    copy.cancelDownloadBtn,
+                  )
+                : null,
             ),
             React.createElement(
               "div",
@@ -309,6 +334,8 @@ export function ConfigPanel(props: ConfigPanelProps) {
     React.createElement(DomainWizardCard, {
       auth: snapshot?.cloudflareAuth,
       initialHostname: draft.hostname,
+      hasMagpieApiKey: Boolean(snapshot?.hasMagpieApiKey),
+      magpieApiKeyPreview: snapshot?.magpieApiKeyPreview ?? null,
       busyAction,
       copy,
       onStartLogin: () => {
@@ -327,13 +354,6 @@ export function ConfigPanel(props: ConfigPanelProps) {
           copy.wizardProvisionSuccess,
         );
       },
-    }),
-
-    React.createElement(MagpieKeyCard, {
-      hasMagpieApiKey: Boolean(snapshot?.hasMagpieApiKey),
-      magpieApiKeyPreview: snapshot?.magpieApiKeyPreview ?? null,
-      busyAction,
-      copy,
       onSaveKey: (apiKey: string) =>
         runAction(
           "magpie-key-save",
@@ -664,6 +684,17 @@ export function ConfigPanel(props: ConfigPanelProps) {
           : `${copy.binaryMissing} (${snapshot?.binaryInfo?.managedPath ?? ""})`,
       ),
       !snapshot?.binaryInfo?.resolvedPath &&
+      !isDownloading &&
+      dlState === "error" &&
+      snapshot?.downloadProgress?.message
+        ? React.createElement(
+            "div",
+            { className: "dmt-alert dmt-alert-error" },
+            snapshot.downloadProgress.message,
+          )
+        : null,
+      !snapshot?.binaryInfo?.resolvedPath &&
+      !isDownloading &&
       draft.autoInstallBinary &&
       draft.binaryStrategy !== "system" &&
       canDownloadManually

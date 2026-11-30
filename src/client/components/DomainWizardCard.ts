@@ -1,28 +1,39 @@
 import React from "react";
 import type { CloudflareAuthStatus, DomainProvisionRequest } from "../../shared/types.js";
 import type { CopyDict } from "../i18n.js";
+import { MagpieKeyCard } from "./MagpieKeyCard.js";
 
 export interface DomainWizardCardProps {
   auth: CloudflareAuthStatus | undefined;
   initialHostname: string;
+  hasMagpieApiKey: boolean;
+  magpieApiKeyPreview: string | null;
   busyAction: string | null;
   copy: CopyDict;
   onStartLogin: () => void;
   onCancelLogin: () => void;
   onClearAuth: () => void;
   onProvision: (req: DomainProvisionRequest) => void;
+  onSaveKey: (apiKey: string) => Promise<boolean>;
+  onDetectKey: () => void;
+  onClearKey: () => void;
 }
 
 export function DomainWizardCard(props: DomainWizardCardProps) {
   const {
     auth,
     initialHostname,
+    hasMagpieApiKey,
+    magpieApiKeyPreview,
     busyAction,
     copy,
     onStartLogin,
     onCancelLogin,
     onClearAuth,
     onProvision,
+    onSaveKey,
+    onDetectKey,
+    onClearKey,
   } = props;
 
   const [hostname, setHostname] = React.useState(initialHostname);
@@ -234,5 +245,17 @@ export function DomainWizardCard(props: DomainWizardCardProps) {
         ),
       ),
     ),
+
+    React.createElement(MagpieKeyCard, {
+      asStep: true,
+      stepTitle: copy.wizardStep3Title,
+      hasMagpieApiKey,
+      magpieApiKeyPreview,
+      busyAction,
+      copy,
+      onSaveKey,
+      onDetectKey,
+      onClearKey,
+    }),
   );
 }
