@@ -1,0 +1,443 @@
+import { createIdleDownloadProgress } from "../shared/defaults.js";
+import { redactSensitive } from "../shared/redact.js";
+import { assertTransition } from "../shared/state-machine.js";
+import type {
+  BinaryInfo,
+  DownloadProgress,
+  LocalImportResult,
+  LogEntry,
+  PreflightReport,
+  TunnelConfig,
+  TunnelEngineId,
+  TunnelPhase,
+  TunnelSnapshot,
+} from "../shared/types.js";
+import { buildPublicUrl, checkConfigCompleteness } from "../shared/validation.js";
+import { ConfigStore } from "./config-store.js";
+import { createEngineRegistry, type EngineRegistryOptions } from "./engines/registry.js";
+import type { EngineRunningHandle, TunnelEngine } from "./engines/types.js";
+import { importLocalCloudflaredConfig, type LocalImportOptions } from "./local-import.js";
+import { LogBuffer } from "./log-buffer.js";
+import { runPreflight, type PreflightOptions } from "./preflight.js";
+
+export interface TunnelManagerOptions {
+  dataDir?: string;
+  engines?: Map<TunnelEngineId, TunnelEngine>;
+  engineOptions?: Partial<Omit<EngineRegistryOptions, "binDir" | "runtimeDir">>;
+  preflightOptions?: PreflightOptions;
+  localImportOptions?: LocalImportOptions;
+  logCapacity?: number;
+}
+
+/**
+ * Orchestrates tunnel finite-state-machine transitions, serialized start/stop locking,
+ * preflight safety checks, periodic health probing, binary installation, and clean disposal.
+ */
+export class TunnelManager {
+  readonly configStore: ConfigStore;
+  readonly logs: LogBuffer;
+  private readonly engines: Map<TunnelEngineId, TunnelEngine>;
+  private readonly preflightOptions: PreflightOptions;
+  private readonly localImportOptions: LocalImportOptions;
+
+  private phase: TunnelPhase = "stopped";
+  private handle: EngineRunningHandle | null = null;
+  private startedAt: number | null = null;
+  private lastHealthAt: number | null = null;
+  private lastLatencyMs: number | null = null;
+  private lastError: string | null = null;
+  private lastPreflight: PreflightReport | null = null;
+  private cachedBinaryInfo: BinaryInfo | null = null;
+  private downloadProgress: DownloadProgress = createIdleDownloadProgress();
+  private downloadAbort: AbortController | null = null;
+  private healthTimer: NodeJS.Timeout | null = null;
+
+  /** Serializes mutating lifecycle operations to eliminate race conditions on rapid clicks. */
+  private opChain: Promise<unknown> = Promise.resolve();
+
+  constructor(options: TunnelManagerOptions = {}) {
+    this.configStore = new ConfigStore(options.dataDir);
+    this.logs = new LogBuffer(options.logCapacity);
+    this.preflightOptions = options.preflightOptions ?? {};
+    this.localImportOptions = options.localImportOptions ?? {};
+    this.engines =
+      options.engines ??
+      createEngineRegistry({
+        binDir: this.configStore.paths.binDir,
+        runtimeDir: this.configStore.paths.runtimeDir,
+        ...options.engineOptions,
+      });
+  }
+
+  private runExclusive<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.opChain.then(task, task);
+    this.opChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  private transition(target: TunnelPhase): void {
+    this.phase = assertTransition(this.phase, target);
+  }
+
+  private getEngine(id: TunnelEngineId): TunnelEngine {
+    const engine = this.engines.get(id);
+    if (!engine) {
+      throw new Error(`Unknown tunnel engine: ${id}`);
+    }
+    return engine;
+  }
+
+  async getConfig(): Promise<TunnelConfig> {
+    return this.configStore.load();
+  }
+
+  async refreshBinaryInfo(config?: TunnelConfig): Promise<BinaryInfo> {
+    const cfg = config ?? (await this.configStore.load());
+    const engine = this.getEngine(cfg.engine);
+    const info = await engine.inspectBinary(cfg);
+    this.cachedBinaryInfo = info;
+    return info;
+  }
+
+  async getSnapshot(options: { refreshBinary?: boolean } = {}): Promise<TunnelSnapshot> {
+    const cfg = await this.configStore.load();
+    if (options.refreshBinary || !this.cachedBinaryInfo || this.cachedBinaryInfo.engine !== cfg.engine) {
+      try {
+        await this.refreshBinaryInfo(cfg);
+      } catch {
+        // Keep last known binary info if probe fails.
+      }
+    }
+    const completeness = checkConfigCompleteness(cfg);
+    const now = Date.now();
+    const uptimeMs =
+      this.phase === "running" && this.startedAt !== null ? Math.max(0, now - this.startedAt) : 0;
+
+    return {
+      phase: this.phase,
+      engineId: cfg.engine,
+      pid: this.handle?.pid ?? null,
+      startedAt: this.startedAt,
+      uptimeMs,
+      publicUrl: buildPublicUrl(cfg.hostname),
+      originUrl: cfg.originUrl,
+      protocol: cfg.protocol,
+      metricsPort: this.handle?.metricsPort ?? null,
+      lastHealthAt: this.lastHealthAt,
+      lastLatencyMs: this.lastLatencyMs,
+      lastError: this.lastError,
+      preflight: this.lastPreflight,
+      binaryInfo: this.cachedBinaryInfo,
+      downloadProgress: { ...this.downloadProgress },
+      configComplete: completeness.complete,
+      missingFields: completeness.missing,
+    };
+  }
+
+  async updateConfig(patch: unknown): Promise<{
+    ok: boolean;
+    config?: TunnelConfig;
+    errors?: string[];
+    snapshot: TunnelSnapshot;
+  }> {
+    const res = await this.configStore.update(patch);
+    if (!res.ok) {
+      return {
+        ok: false,
+        errors: res.errors,
+        snapshot: await this.getSnapshot(),
+      };
+    }
+    this.logs.push("info", "manager", `Configuration updated (hostname=${res.config.hostname || "<unset>"}, engine=${res.config.engine})`);
+    await this.refreshBinaryInfo(res.config).catch(() => {});
+    return {
+      ok: true,
+      config: res.config,
+      snapshot: await this.getSnapshot(),
+    };
+  }
+
+  async runPreflightCheck(): Promise<{ report: PreflightReport; snapshot: TunnelSnapshot }> {
+    const cfg = await this.configStore.load();
+    this.logs.push("info", "preflight", "Running 3-gate preflight safety checks...");
+    const report = await runPreflight(cfg, this.preflightOptions);
+    this.lastPreflight = report;
+    for (const check of report.checks) {
+      const level = check.status === "fail" ? "error" : check.status === "warn" ? "warn" : "info";
+      this.logs.push(level, "preflight", `[${check.id}] ${check.status.toUpperCase()}: ${check.message}`);
+    }
+    return {
+      report,
+      snapshot: await this.getSnapshot({ refreshBinary: true }),
+    };
+  }
+
+  async start(): Promise<{ ok: boolean; error?: string; snapshot: TunnelSnapshot }> {
+    return this.runExclusive(async () => {
+      if (this.phase === "running" && this.handle) {
+        return { ok: true, snapshot: await this.getSnapshot() };
+      }
+
+      const cfg = await this.configStore.load();
+      this.lastError = null;
+      this.transition("checking");
+
+      try {
+        const engine = this.getEngine(cfg.engine);
+        const binInfo = await this.refreshBinaryInfo(cfg);
+        if (!binInfo.resolvedPath) {
+          throw new Error(
+            cfg.engine === "cloudflared"
+              ? "cloudflared binary not found. Download the managed binary or specify a custom binary path."
+              : "Phase 3 libcfd sidecar binary not found. Switch engine to cloudflared or set libcfdBinaryPath.",
+          );
+        }
+
+        const report = await runPreflight(cfg, this.preflightOptions);
+        this.lastPreflight = report;
+        for (const check of report.checks) {
+          const level =
+            check.status === "fail" ? "error" : check.status === "warn" ? "warn" : "info";
+          this.logs.push(level, "preflight", `[${check.id}] ${check.status.toUpperCase()}: ${check.message}`);
+        }
+
+        if (!report.ok) {
+          const firstFail = report.checks.find((c) => c.status === "fail");
+          throw new Error(firstFail?.message ?? "Preflight safety check failed");
+        }
+
+        const metricsPort = report.selectedMetricsPort ?? cfg.metricsPort;
+        this.transition("starting");
+
+        const runningHandle = await engine.start({
+          config: cfg,
+          metricsPort,
+          onLog: (level, line) => {
+            this.logs.push(level, "engine", line);
+          },
+          onUnexpectedExit: (code, signal) => {
+            this.handleUnexpectedExit(runningHandle, code, signal);
+          },
+        });
+
+        this.handle = runningHandle;
+        this.startedAt = Date.now();
+        this.lastHealthAt = this.startedAt;
+        this.lastLatencyMs = 0;
+        this.transition("running");
+        this.startHealthLoop(engine, runningHandle, cfg.healthCheckIntervalMs);
+
+        this.logs.push(
+          "info",
+          "manager",
+          `Tunnel running (pid=${runningHandle.pid ?? "unknown"}, publicUrl=${buildPublicUrl(cfg.hostname) ?? "unset"})`,
+        );
+
+        return { ok: true, snapshot: await this.getSnapshot() };
+      } catch (err) {
+        const message = redactSensitive(err instanceof Error ? err.message : String(err));
+        this.lastError = message;
+        this.clearHealthLoop();
+        this.handle = null;
+        this.startedAt = null;
+        if (this.phase !== "error") {
+          this.transition("error");
+        }
+        this.logs.push("error", "manager", `Start aborted: ${message}`);
+        return { ok: false, error: message, snapshot: await this.getSnapshot() };
+      }
+    });
+  }
+
+  async stop(): Promise<{ ok: boolean; error?: string; snapshot: TunnelSnapshot }> {
+    return this.runExclusive(async () => {
+      this.clearHealthLoop();
+
+      if (!this.handle) {
+        if (this.phase !== "stopped") {
+          this.transition("stopped");
+        }
+        this.startedAt = null;
+        this.lastLatencyMs = null;
+        return { ok: true, snapshot: await this.getSnapshot() };
+      }
+
+      const activeHandle = this.handle;
+      this.transition("stopping");
+      this.logs.push("info", "manager", `Stopping ${activeHandle.engineId} sidecar (pid=${activeHandle.pid ?? "unknown"})...`);
+
+      try {
+        const engine = this.getEngine(activeHandle.engineId);
+        await engine.stop(activeHandle);
+        this.handle = null;
+        this.startedAt = null;
+        this.lastLatencyMs = null;
+        this.lastError = null;
+        this.transition("stopped");
+        this.logs.push("info", "manager", "Tunnel stopped cleanly.");
+        return { ok: true, snapshot: await this.getSnapshot() };
+      } catch (err) {
+        const message = redactSensitive(err instanceof Error ? err.message : String(err));
+        this.handle = null;
+        this.startedAt = null;
+        this.lastError = message;
+        this.transition("error");
+        this.logs.push("error", "manager", `Error while stopping tunnel: ${message}`);
+        return { ok: false, error: message, snapshot: await this.getSnapshot() };
+      }
+    });
+  }
+
+  async importLocalConfig(): Promise<{
+    result: LocalImportResult;
+    config: TunnelConfig;
+    snapshot: TunnelSnapshot;
+  }> {
+    const result = await importLocalCloudflaredConfig(this.localImportOptions);
+    let config = await this.configStore.load();
+
+    if (result.found && Object.keys(result.detected).length > 0) {
+      const updated = await this.configStore.update(result.detected);
+      if (updated.ok) {
+        config = updated.config;
+        this.logs.push(
+          "info",
+          "manager",
+          `Imported local cloudflared config from ${result.sourcePath ?? "disk"} (hostname=${config.hostname || "<unset>"})`,
+        );
+      }
+    } else {
+      this.logs.push("warn", "manager", result.warnings[0] ?? "No local cloudflared configuration detected.");
+    }
+
+    return {
+      result,
+      config,
+      snapshot: await this.getSnapshot({ refreshBinary: true }),
+    };
+  }
+
+  async installManagedBinary(): Promise<{ ok: boolean; error?: string; snapshot: TunnelSnapshot }> {
+    if (this.downloadAbort) {
+      return {
+        ok: false,
+        error: "A binary download is already in progress",
+        snapshot: await this.getSnapshot(),
+      };
+    }
+
+    const cfg = await this.configStore.load();
+    const engine = this.getEngine(cfg.engine);
+    if (!engine.installManagedBinary) {
+      return {
+        ok: false,
+        error: `Engine "${cfg.engine}" does not support automatic binary download`,
+        snapshot: await this.getSnapshot(),
+      };
+    }
+
+    const controller = new AbortController();
+    this.downloadAbort = controller;
+    this.logs.push("info", "binary", `Starting managed binary installation for ${cfg.engine}...`);
+
+    try {
+      const info = await engine.installManagedBinary((progress) => {
+        this.downloadProgress = progress;
+      }, controller.signal);
+      this.cachedBinaryInfo = info;
+      this.logs.push("info", "binary", `Managed binary ready at ${info.resolvedPath ?? info.managedPath} (${info.version ?? "unknown"})`);
+      return { ok: true, snapshot: await this.getSnapshot() };
+    } catch (err) {
+      const message = redactSensitive(err instanceof Error ? err.message : String(err));
+      this.logs.push("error", "binary", `Binary install did not complete: ${message}`);
+      return { ok: false, error: message, snapshot: await this.getSnapshot() };
+    } finally {
+      this.downloadAbort = null;
+    }
+  }
+
+  cancelBinaryDownload(): boolean {
+    if (!this.downloadAbort) return false;
+    this.downloadAbort.abort();
+    this.logs.push("warn", "binary", "Cancelling managed binary download...");
+    return true;
+  }
+
+  getLogs(limit?: number): { entries: LogEntry[]; totalBuffered: number } {
+    return {
+      entries: this.logs.list(limit),
+      totalBuffered: this.logs.size(),
+    };
+  }
+
+  async purgeAllData(): Promise<{ ok: boolean; snapshot: TunnelSnapshot; config: TunnelConfig }> {
+    this.cancelBinaryDownload();
+    await this.stop();
+    await this.configStore.purge();
+    this.logs.clear();
+    this.lastPreflight = null;
+    this.lastError = null;
+    this.cachedBinaryInfo = null;
+    this.downloadProgress = createIdleDownloadProgress();
+    const config = await this.configStore.load();
+    return {
+      ok: true,
+      config,
+      snapshot: await this.getSnapshot({ refreshBinary: true }),
+    };
+  }
+
+  async dispose(): Promise<void> {
+    this.cancelBinaryDownload();
+    await this.stop();
+  }
+
+  private handleUnexpectedExit(
+    exitedHandle: EngineRunningHandle,
+    code: number | null,
+    signal: NodeJS.Signals | null,
+  ): void {
+    if (this.handle !== exitedHandle) return;
+    this.clearHealthLoop();
+    this.handle = null;
+    this.startedAt = null;
+    this.lastLatencyMs = null;
+    this.lastError = `Sidecar process exited unexpectedly (code=${code ?? "null"}, signal=${signal ?? "null"})`;
+    if (this.phase === "running" || this.phase === "starting") {
+      this.transition("error");
+    }
+  }
+
+  private startHealthLoop(
+    engine: TunnelEngine,
+    handle: EngineRunningHandle,
+    intervalMs: number,
+  ): void {
+    this.clearHealthLoop();
+    this.healthTimer = setInterval(() => {
+      if (this.handle !== handle || handle.stopping) return;
+      void engine
+        .probeHealth(handle, 2_500)
+        .then((res) => {
+          if (this.handle !== handle || handle.stopping) return;
+          this.lastHealthAt = Date.now();
+          this.lastLatencyMs = res.latencyMs;
+          if (!res.ok) {
+            this.logs.push("warn", "manager", `Health check degraded: ${res.detail ?? "unhealthy"}`);
+          }
+        })
+        .catch(() => {});
+    }, intervalMs);
+    this.healthTimer.unref?.();
+  }
+
+  private clearHealthLoop(): void {
+    if (this.healthTimer) {
+      clearInterval(this.healthTimer);
+      this.healthTimer = null;
+    }
+  }
+}

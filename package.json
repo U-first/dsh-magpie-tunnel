@@ -1,0 +1,66 @@
+{
+  "name": "dsh-magpie-tunnel",
+  "version": "0.1.0",
+  "description": "Lightweight, plug-and-play Cloudflare Tunnel manager for exposing a local Magpie AI gateway to mobile dsh-go clients inside DeepSeek Harness.",
+  "license": "MIT",
+  "author": "U-first",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "DESIGN.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "magpie",
+    "cloudflare-tunnel",
+    "cloudflared",
+    "dsh-go",
+    "tunnel"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "deploy:local": "node scripts/deploy-local.mjs",
+    "check": "npm run typecheck && npm run build && npm run test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/U-first/dsh-magpie-tunnel.git"
+  },
+  "bugs": {
+    "url": "https://github.com/U-first/dsh-magpie-tunnel/issues"
+  },
+  "homepage": "https://github.com/U-first/dsh-magpie-tunnel#readme",
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^18.3.20",
+    "esbuild": "^0.25.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}

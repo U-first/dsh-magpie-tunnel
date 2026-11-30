@@ -1,0 +1,15 @@
+# dsh-magpie-tunnel — DeepSeek Harness bundle patch layer
+#
+# Mounts the plugin host half (`lib/index.js`) into the active DSH profile.
+# The client half (`lib/client.js`) is discovered automatically by DSH via
+# `package.json` -> `exports["./client"]` and `dsh.client.platform = "web"`.
+#
+# Boot safety:
+# - Enabling this plugin does NOT auto-start any public tunnel unless the user
+#   explicitly configures `autoStart: true` or clicks the UI toggle.
+# - Disabling or unloading the plugin cleanly tears down the managed sidecar
+#   process tree and unregisters all HTTP routes and UI slots.
+
+- insert:
+    - id: magpie-tunnel-plugin
+      name: dsh-magpie-tunnel
