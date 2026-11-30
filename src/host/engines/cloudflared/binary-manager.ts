@@ -117,10 +117,13 @@ export async function computeFileSha256(filePath: string): Promise<string> {
   });
 }
 
-async function isExecutableFile(filePath: string): Promise<boolean> {
+async function isExecutableFile(
+  filePath: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
   if (!filePath) return false;
   try {
-    await access(filePath, process.platform === "win32" ? constants.R_OK : constants.X_OK);
+    await access(filePath, platform === "win32" ? constants.R_OK : constants.X_OK);
     return true;
   } catch {
     return false;
@@ -228,7 +231,7 @@ export class CloudflaredBinaryManager {
     // 1. Explicit custom binary path takes precedence if set
     if (config.customBinaryPath.trim()) {
       const customPath = config.customBinaryPath.trim();
-      if (await isExecutableFile(customPath)) {
+      if (await isExecutableFile(customPath, this.platform)) {
         return {
           engine: "cloudflared",
           resolvedPath: customPath,
@@ -242,7 +245,7 @@ export class CloudflaredBinaryManager {
 
     // 2. Managed private binary (auto or managed strategy)
     if (config.binaryStrategy === "auto" || config.binaryStrategy === "managed") {
-      if (await isExecutableFile(managedPath)) {
+      if (await isExecutableFile(managedPath, this.platform)) {
         return {
           engine: "cloudflared",
           resolvedPath: managedPath,
