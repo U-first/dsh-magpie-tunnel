@@ -7,11 +7,19 @@ import { runPreflight } from "../../src/host/preflight.js";
 import { DEFAULT_CONFIG } from "../../src/shared/defaults.js";
 import type { TunnelConfig } from "../../src/shared/types.js";
 
-function startMockOrigin(statusOnProxied: number): Promise<{ server: http.Server; url: string }> {
+function startMockOrigin(
+  statusOnProxied: number,
+  expectedBearerKey?: string,
+): Promise<{ server: http.Server; url: string }> {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       if (req.url === "/v1/models") {
         const hasProxyHeader = Boolean(req.headers["x-forwarded-for"] || req.headers["cf-connecting-ip"]);
+        if (hasProxyHeader && expectedBearerKey && req.headers.authorization === `Bearer ${expectedBearerKey}`) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ data: [{ id: "model-a" }, { id: "model-b" }] }));
+          return;
+        }
         const status = hasProxyHeader ? statusOnProxied : 200;
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify({ status }));
@@ -29,7 +37,7 @@ function startMockOrigin(statusOnProxied: number): Promise<{ server: http.Server
   });
 }
 
-describe("3-gate preflight safety checks", () => {
+describe("4-gate preflight safety checks", () => {
   let tmpDir: string;
   let credsFile: string;
   const servers: http.Server[] = [];
@@ -77,7 +85,27 @@ describe("3-gate preflight safety checks", () => {
     expect(report.selectedMetricsPort).toBeGreaterThan(1023);
     expect(report.checks.find((c) => c.id === "origin_alive")?.status).toBe("pass");
     expect(report.checks.find((c) => c.id === "origin_auth_guard")?.status).toBe("pass");
+    expect(report.checks.find((c) => c.id === "origin_auth_valid")?.status).toBe("skip");
     expect(report.checks.find((c) => c.id === "config_and_port")?.status).toBe("pass");
+  });
+
+  it("verifies configured Magpie API key in Gate 4 (passes on 200, fails on 401)", async () => {
+    const { server, url } = await startMockOrigin(401, "sk-magpie-key-good123456");
+    servers.push(server);
+
+    const okReport = await runPreflight(
+      makeConfig(url, { magpieApiKey: "sk-magpie-key-good123456" }),
+    );
+    expect(okReport.ok).toBe(true);
+    const validCheck = okReport.checks.find((c) => c.id === "origin_auth_valid");
+    expect(validCheck?.status).toBe("pass");
+    expect(validCheck?.message).toMatch(/2 models/);
+
+    const badReport = await runPreflight(
+      makeConfig(url, { magpieApiKey: "sk-magpie-key-wrong00000" }),
+    );
+    expect(badReport.ok).toBe(false);
+    expect(badReport.checks.find((c) => c.id === "origin_auth_valid")?.status).toBe("fail");
   });
 
   it("passes in zero-config quick mode with no credentials or hostname while still enforcing 401 guard", async () => {
@@ -95,7 +123,7 @@ describe("3-gate preflight safety checks", () => {
     expect(report.checks.find((c) => c.id === "config_and_port")?.status).toBe("pass");
   });
 
-  it("validates token mode presence in Gate 3", async () => {
+  it("validates token mode presence in Gate 4 config_and_port", async () => {
     const { server, url } = await startMockOrigin(401);
     servers.push(server);
 
@@ -140,10 +168,11 @@ describe("3-gate preflight safety checks", () => {
     expect(report.checks.find((c) => c.id === "origin_auth_guard")?.status).toBe("warn");
   });
 
-  it("fails origin_alive and skips auth guard when origin is unreachable", async () => {
+  it("fails origin_alive and skips auth checks when origin is unreachable", async () => {
     const report = await runPreflight(makeConfig("http://127.0.0.1:1"), { timeoutMs: 500 });
     expect(report.ok).toBe(false);
     expect(report.checks.find((c) => c.id === "origin_alive")?.status).toBe("fail");
     expect(report.checks.find((c) => c.id === "origin_auth_guard")?.status).toBe("skip");
+    expect(report.checks.find((c) => c.id === "origin_auth_valid")?.status).toBe("skip");
   });
 });

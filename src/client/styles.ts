@@ -34,11 +34,13 @@ export const PLUGIN_CSS = `
   flex-shrink: 0;
   background: var(--dsw-alias-label-tertiary, #8c8c8c);
 }
-.dmt-dot[data-phase="running"] {
+.dmt-dot[data-phase="running"],
+.dmt-dot[data-phase="authorized"] {
   background: var(--dsw-alias-status-success, #22c55e);
   box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
 }
-.dmt-dot[data-phase="installing"] {
+.dmt-dot[data-phase="installing"],
+.dmt-dot[data-phase="authorizing"] {
   background: var(--dsw-alias-brand-primary, #2563eb);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22);
 }
@@ -101,6 +103,21 @@ export const PLUGIN_CSS = `
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
+}
+.dmt-step-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.28));
+  background: var(--dsw-alias-bg-primary, rgba(128, 128, 128, 0.03));
+}
+.dmt-step-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, inherit);
 }
 .dmt-row {
   display: flex;
@@ -155,6 +172,7 @@ export const PLUGIN_CSS = `
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  text-decoration: none;
 }
 .dmt-btn:hover:not(:disabled) {
   background: var(--dsw-alias-bg-hover, rgba(128, 128, 128, 0.14));
@@ -210,6 +228,11 @@ export const PLUGIN_CSS = `
   border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.2));
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
+  word-break: break-all;
+}
+.dmt-link {
+  color: var(--dsw-alias-brand-primary, #2563eb);
+  text-decoration: underline;
   word-break: break-all;
 }
 .dmt-logs {

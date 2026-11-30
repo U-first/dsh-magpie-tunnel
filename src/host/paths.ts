@@ -7,6 +7,9 @@ export interface PluginPaths {
   binDir: string;
   runtimeDir: string;
   runtimeConfigPath: string;
+  authDir: string;
+  pluginOriginCertPath: string;
+  credentialsDir: string;
 }
 
 export function resolveDataDir(overrideDir?: string): string {
@@ -23,11 +26,15 @@ export function resolveDataDir(overrideDir?: string): string {
 export function resolvePluginPaths(overrideDir?: string): PluginPaths {
   const dataDir = resolveDataDir(overrideDir);
   const runtimeDir = path.join(dataDir, "runtime");
+  const authDir = path.join(dataDir, "auth");
   return {
     dataDir,
     configPath: path.join(dataDir, "config.json"),
     binDir: path.join(dataDir, "bin"),
     runtimeDir,
     runtimeConfigPath: path.join(runtimeDir, "config.yml"),
+    authDir,
+    pluginOriginCertPath: path.join(authDir, ".cloudflared", "cert.pem"),
+    credentialsDir: path.join(dataDir, "credentials"),
   };
 }

@@ -14,6 +14,8 @@ const REDACTION_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   // Cloudflare AccountTag / Tunnel token CLI flags and env vars
   [/(--token(?:=|\s+))([^\s'"]+)/gi, "$1[REDACTED]"],
   [/((?:CLOUDFLARE_)?TUNNEL_TOKEN\s*=\s*)([^\s'"]+)/gi, "$1[REDACTED]"],
+  // Cloudflare Origin Cert PEM private keys
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[PRIVATE_KEY_REDACTED]"],
   // JWT tokens (header.payload.signature)
   [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[JWT_REDACTED]"],
   // Base64-encoded JSON tokens (e.g. Cloudflare remote-managed tunnel tokens starting with eyJ)
@@ -21,8 +23,8 @@ const REDACTION_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 /**
- * Redacts API keys, tunnel secrets, bearer tokens, Cloudflare tunnel tokens, and JWTs
- * from log lines and error strings.
+ * Redacts API keys, tunnel secrets, bearer tokens, Cloudflare tunnel tokens, private keys,
+ * and JWTs from log lines and error strings.
  */
 export function redactSensitive(input: string): string {
   if (!input) return input;
@@ -34,13 +36,27 @@ export function redactSensitive(input: string): string {
 }
 
 /**
- * Returns a defensive copy of TunnelConfig suitable for API responses.
- * Always strips `tunnelToken` so credentials are never echoed back to the browser.
- * Note: TunnelConfig also never stores plaintext Magpie API keys.
+ * Produces a non-sensitive masked preview of a secret key for display badges
+ * (e.g. "sk-mag••••9a1f"). Never exposes enough characters to recover the key.
+ */
+export function maskSecretPreview(secret: string): string | null {
+  const trimmed = secret.trim();
+  if (!trimmed) return null;
+  if (trimmed.length <= 10) {
+    return "••••••••";
+  }
+  const prefixLen = Math.min(6, Math.floor(trimmed.length / 4));
+  return `${trimmed.slice(0, prefixLen)}••••${trimmed.slice(-4)}`;
+}
+
+/**
+ * Returns a defensive copy of TunnelConfig suitable for GET API responses.
+ * Always strips `tunnelToken` and `magpieApiKey` so credentials are never echoed passively.
  */
 export function cloneConfigForDisplay(config: TunnelConfig): TunnelConfig {
   return {
     ...config,
     tunnelToken: "",
+    magpieApiKey: "",
   };
 }

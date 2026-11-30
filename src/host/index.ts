@@ -49,13 +49,13 @@ function registerReadOnlyStatusTool(
         const dispose = scoped.tools.register({
           name: TOOL_STATUS_NAME,
           description:
-            "Read-only status check for the dsh-magpie-tunnel Cloudflare Tunnel plugin: reports current tunnel phase, public URL, binary availability, and optional preflight safety check status. Never starts or stops the tunnel.",
+            "Read-only status check for the dsh-magpie-tunnel Cloudflare Tunnel plugin: reports current tunnel phase, public URL, binary availability, Cloudflare domain auth state, Magpie key status (masked), and optional 4-gate preflight safety check. Never starts/stops the tunnel or exposes secrets.",
           parameters: {
             type: "object",
             properties: {
               runPreflight: {
                 type: "boolean",
-                description: "When true, runs a read-only 3-gate safety check against local Magpie.",
+                description: "When true, runs a read-only 4-gate safety check against local Magpie.",
               },
             },
             additionalProperties: false,
@@ -91,6 +91,8 @@ function registerReadOnlyStatusTool(
               `- originUrl: ${snapshot.originUrl}`,
               `- protocol: ${snapshot.protocol}`,
               `- pid: ${snapshot.pid ?? "none"}`,
+              `- cloudflareAuth: ${snapshot.cloudflareAuth.phase} (${snapshot.cloudflareAuth.certSource})`,
+              `- magpieApiKey: ${snapshot.hasMagpieApiKey ? `configured (${snapshot.magpieApiKeyPreview ?? "masked"})` : "not configured"}`,
               `- binary: ${snapshot.binaryInfo?.source ?? "unknown"} (${snapshot.binaryInfo?.version ?? "n/a"})`,
             ];
             if (snapshot.lastError) {

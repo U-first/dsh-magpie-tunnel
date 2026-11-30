@@ -1,6 +1,7 @@
 import { API_PREFIX } from "../shared/defaults.js";
 import type {
   ActionApiResponse,
+  DomainProvisionRequest,
   LogsApiResponse,
   StateApiResponse,
   TunnelConfigPatch,
@@ -46,11 +47,42 @@ export const tunnelApi = {
     return requestJson<ActionApiResponse>("/preflight", { method: "POST" });
   },
 
+  verifyPublic(): Promise<ActionApiResponse> {
+    return requestJson<ActionApiResponse>("/verify-public", { method: "POST" });
+  },
+
   saveConfig(patch: TunnelConfigPatch): Promise<ActionApiResponse> {
     return requestJson<ActionApiResponse>("/config", {
       method: "POST",
       body: JSON.stringify(patch),
     });
+  },
+
+  startCloudflareLogin(): Promise<ActionApiResponse> {
+    return requestJson<ActionApiResponse>("/cloudflare/login/start", { method: "POST" });
+  },
+
+  cancelCloudflareLogin(): Promise<ActionApiResponse> {
+    return requestJson<ActionApiResponse>("/cloudflare/login/cancel", { method: "POST" });
+  },
+
+  clearCloudflareAuth(): Promise<ActionApiResponse> {
+    return requestJson<ActionApiResponse>("/cloudflare/logout", { method: "POST" });
+  },
+
+  provisionCloudflareDomain(payload: DomainProvisionRequest): Promise<ActionApiResponse> {
+    return requestJson<ActionApiResponse>("/cloudflare/provision", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  detectMagpieKey(): Promise<ActionApiResponse> {
+    return requestJson<ActionApiResponse>("/magpie-key/detect", { method: "POST" });
+  },
+
+  revealMagpieKey(): Promise<ActionApiResponse> {
+    return requestJson<ActionApiResponse>("/magpie-key/reveal", { method: "POST" });
   },
 
   importLocal(): Promise<ActionApiResponse> {

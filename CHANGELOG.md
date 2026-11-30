@@ -2,6 +2,20 @@
 
 All notable changes to `dsh-magpie-tunnel` are documented in this file.
 
+## [0.3.0] - 2026-11-30
+
+### Added
+- **In-Plugin Cloudflare Hosted-Domain Onboarding Wizard (Zero `~/.cloudflared` Files Required)**:
+  - **Step 1 — Isolated Browser OAuth (`CloudflareWizard.startLogin`)**: runs `cloudflared tunnel login` with `HOME`/`USERPROFILE` isolated under `~/.dsh/magpie-tunnel/auth/`, auto-downloads the managed `cloudflared` binary if missing, captures and displays a clickable `https://dash.cloudflare.com/argotunnel?...` link in the GUI, and stores `cert.pem` privately inside the plugin data directory (with cancel & clear-auth controls; never pollutes `~/.cloudflared`).
+  - **Step 2 — One-Click Tunnel Creation & Cloudflare DNS Binding (`CloudflareWizard.provisionHostedDomain`)**: accepts any Cloudflare-hosted hostname (e.g. `magpie.yourdomain.com`), creates a Named Tunnel (`--origincert ... --credentials-file ... --output json`) storing credentials securely under `~/.dsh/magpie-tunnel/credentials/<name>.json`, automatically retries with a unique suffix on duplicate auto-generated tunnel names, binds the Cloudflare DNS CNAME (`tunnel route dns --overwrite-dns`), and saves `tunnelMode: "named"` + `hostname` + `tunnelId` + `credentialsFile` into plugin config.
+- **Magpie Gateway API Key Entry, Auto-Detection & End-to-End Verification**:
+  - **Dedicated `MagpieKeyCard` UI**: enter `sk-magpie-key-*` manually or click **Auto-Detect from Local DSH** (reads `magpie.apiKeyEnv` from `~/.dsh/settings.yaml`, `process.env`, `~/.dsh/.env`, and `~/.dsh/openai-gateway/api-key`).
+  - **Strict Secret Protection**: `magpieApiKey` is stripped from all `GET /state` & `GET /config` responses (`cloneConfigForDisplay`), redacted from all runtime logs, and shown only as a masked preview (`sk-mag••••xxxx`). Clicking **Copy Key** in `MobileConnectCard` uses a signed GUI session cookie `POST /dsh-magpie-tunnel/magpie-key/reveal` on demand.
+  - **4-Gate Security Preflight (`origin_auth_valid`)**: verifies the saved Magpie API key against local Magpie (`GET /v1/models` with `Authorization: Bearer` + external proxy headers) and reports available model count.
+  - **Live Public Endpoint E2E Verification (`POST /dsh-magpie-tunnel/verify-public`)**: probes the active public URL without auth (asserts `401/403`) and with the saved Magpie key (asserts `200 OK` + model count + latency).
+- **Testing**:
+  - Expanded test suite to 12 files / 50 passing tests covering `CloudflareWizard`, `detectLocalMagpieApiKey`, `verifyPublicEndpoint`, 4-gate preflight, and cookie guards on all new routes.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

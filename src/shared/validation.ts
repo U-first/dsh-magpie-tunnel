@@ -19,6 +19,8 @@ const HOSTNAME_RE =
 
 const TRYCLOUDFLARE_URL_RE = /https:\/\/([a-z0-9-]+\.trycloudflare\.com)\b/i;
 
+const CLOUDFLARE_LOGIN_URL_RE = /(https:\/\/dash\.cloudflare\.com\/argotunnel[^\s"'<>]+)/i;
+
 /**
  * Normalizes a user-entered hostname (strips scheme, path, port, whitespace).
  */
@@ -38,6 +40,30 @@ export function extractTryCloudflareUrl(line: string): string | null {
   const match = line.match(TRYCLOUDFLARE_URL_RE);
   if (!match?.[1]) return null;
   return `https://${match[1].toLowerCase()}`;
+}
+
+/**
+ * Extracts a Cloudflare browser login authorization URL from `cloudflared tunnel login` output.
+ */
+export function extractCloudflareLoginUrl(line: string): string | null {
+  if (!line) return null;
+  const match = line.match(CLOUDFLARE_LOGIN_URL_RE);
+  return match?.[1] ?? null;
+}
+
+/**
+ * Produces a clean Cloudflare tunnel name derived from a hostname or custom name.
+ */
+export function sanitizeTunnelName(raw: string, fallback = "dsh-magpie"): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//i, "")
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  if (!cleaned) return fallback;
+  return cleaned.slice(0, 48);
 }
 
 /**
@@ -78,8 +104,8 @@ export type ValidationResult =
 
 /**
  * Validates and merges a partial configuration update onto a base TunnelConfig.
- * Note on `tunnelToken`: an empty string preserves the existing persisted token unless
- * `clearTunnelToken: true` is explicitly passed.
+ * Note on `tunnelToken` and `magpieApiKey`: an empty string preserves the existing persisted
+ * secret unless `clearTunnelToken: true` / `clearMagpieApiKey: true` is explicitly passed.
  */
 export function validateConfigPatch(
   input: unknown,
@@ -181,6 +207,24 @@ export function validateConfigPatch(
       // Empty string intentionally preserves existing persisted token (masked in API responses).
     } else {
       errors.push("tunnelToken must be a string");
+    }
+  }
+
+  if (patch.clearMagpieApiKey === true) {
+    next.magpieApiKey = "";
+  } else if ("magpieApiKey" in patch && patch.magpieApiKey !== undefined) {
+    if (typeof patch.magpieApiKey === "string") {
+      const cleaned = patch.magpieApiKey.trim();
+      if (cleaned) {
+        if (/\s/.test(cleaned)) {
+          errors.push("magpieApiKey must not contain whitespace or line breaks");
+        } else {
+          next.magpieApiKey = cleaned;
+        }
+      }
+      // Empty string intentionally preserves existing persisted Magpie API key.
+    } else {
+      errors.push("magpieApiKey must be a string");
     }
   }
 

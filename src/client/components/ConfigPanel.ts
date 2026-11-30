@@ -3,7 +3,9 @@ import { DEFAULT_CONFIG } from "../../shared/defaults.js";
 import { isActivePhase, isTransitioningPhase } from "../../shared/state-machine.js";
 import type {
   BinaryStrategy,
+  DomainProvisionRequest,
   LogEntry,
+  PublicVerifyResult,
   TunnelConfig,
   TunnelEngineId,
   TunnelMode,
@@ -13,7 +15,9 @@ import type {
 import { tunnelApi } from "../api.js";
 import { formatUptime, type CopyDict } from "../i18n.js";
 import { TunnelIcon } from "../icons.js";
+import { DomainWizardCard } from "./DomainWizardCard.js";
 import { LogDrawer } from "./LogDrawer.js";
+import { MagpieKeyCard } from "./MagpieKeyCard.js";
 import { MobileConnectCard } from "./MobileConnectCard.js";
 
 export interface ConfigPanelProps {
@@ -27,6 +31,7 @@ export function ConfigPanel(props: ConfigPanelProps) {
   const [cookieGate, setCookieGate] = React.useState<boolean>(false);
   const [version, setVersion] = React.useState<string>("");
   const [logs, setLogs] = React.useState<LogEntry[]>([]);
+  const [verifyResult, setVerifyResult] = React.useState<PublicVerifyResult | null>(null);
   const [busyAction, setBusyAction] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const dirtyRef = React.useRef(false);
@@ -52,7 +57,9 @@ export function ConfigPanel(props: ConfigPanelProps) {
   const phase = snapshot?.phase ?? "stopped";
   const dlState = snapshot?.downloadProgress?.state ?? "idle";
   const isDownloading = dlState === "downloading" || dlState === "verifying";
-  const fastPoll = isDownloading || isTransitioningPhase(phase) || busyAction !== null;
+  const isAuthorizingCf = snapshot?.cloudflareAuth?.phase === "authorizing";
+  const fastPoll =
+    isDownloading || isAuthorizingCf || isTransitioningPhase(phase) || busyAction !== null;
 
   React.useEffect(() => {
     void refreshState(true);
@@ -72,9 +79,15 @@ export function ConfigPanel(props: ConfigPanelProps) {
 
   const runAction = async (
     actionKey: string,
-    fn: () => Promise<{ ok: boolean; error?: string; snapshot?: TunnelSnapshot; config?: TunnelConfig }>,
+    fn: () => Promise<{
+      ok: boolean;
+      error?: string;
+      snapshot?: TunnelSnapshot;
+      config?: TunnelConfig;
+      publicVerify?: PublicVerifyResult;
+    }>,
     successMsg?: string,
-  ) => {
+  ): Promise<boolean> => {
     setBusyAction(actionKey);
     setNotice(null);
     try {
@@ -84,17 +97,37 @@ export function ConfigPanel(props: ConfigPanelProps) {
         dirtyRef.current = false;
         setDraft(res.config);
       }
+      if (res.publicVerify) {
+        setVerifyResult(res.publicVerify);
+      }
       if (!res.ok && res.error) {
         setNotice({ kind: "error", text: res.error });
-      } else if (successMsg) {
+      } else if (res.ok && successMsg) {
         setNotice({ kind: "ok", text: successMsg });
       }
       const logsRes = await tunnelApi.getLogs(120);
       setLogs(logsRes.entries);
+      return res.ok;
     } catch (err) {
       setNotice({ kind: "error", text: err instanceof Error ? err.message : String(err) });
+      return false;
     } finally {
       setBusyAction(null);
+    }
+  };
+
+  const handleCopyMagpieKey = async (): Promise<boolean> => {
+    try {
+      const res = await tunnelApi.revealMagpieKey();
+      if (!res.ok || !res.magpieApiKey) {
+        setNotice({ kind: "error", text: res.error ?? "Failed to read saved Magpie API key" });
+        return false;
+      }
+      await navigator.clipboard.writeText(res.magpieApiKey);
+      return true;
+    } catch (err) {
+      setNotice({ kind: "error", text: err instanceof Error ? err.message : String(err) });
+      return false;
     }
   };
 
@@ -205,6 +238,7 @@ export function ConfigPanel(props: ConfigPanelProps) {
             className: `dmt-btn ${active ? "dmt-btn-danger" : "dmt-btn-primary"}`,
             disabled: transitioning,
             onClick: () => {
+              setVerifyResult(null);
               void runAction("toggle", () => (active ? tunnelApi.stop() : tunnelApi.start()));
             },
           },
@@ -235,33 +269,93 @@ export function ConfigPanel(props: ConfigPanelProps) {
           busyAction === "import" ? copy.importingBtn : copy.importLocalBtn,
         ),
       ),
+      snapshot?.preflight
+        ? React.createElement(
+            "div",
+            { className: "dmt-field" },
+            React.createElement("span", { className: "dmt-label" }, copy.sectionPreflight),
+            ...snapshot.preflight.checks.map((c) =>
+              React.createElement(
+                "div",
+                {
+                  key: c.id,
+                  className: `dmt-alert ${
+                    c.status === "fail" ? "dmt-alert-error" : c.status === "pass" ? "dmt-alert-ok" : ""
+                  }`,
+                },
+                React.createElement("strong", null, `[${c.status.toUpperCase()}] ${c.id}: `),
+                c.message,
+                c.detail ? React.createElement("div", { className: "dmt-label" }, c.detail) : null,
+              ),
+            ),
+          )
+        : null,
     ),
 
     React.createElement(MobileConnectCard, {
       publicUrl: snapshot?.publicUrl ?? null,
       tunnelMode: snapshot?.tunnelMode,
+      hasMagpieApiKey: Boolean(snapshot?.hasMagpieApiKey),
+      magpieApiKeyPreview: snapshot?.magpieApiKeyPreview ?? null,
+      isRunning: phase === "running",
+      busyAction,
+      verifyResult,
       copy,
+      onCopyMagpieKey: handleCopyMagpieKey,
+      onVerifyPublic: () => {
+        void runAction("verify-public", () => tunnelApi.verifyPublic());
+      },
     }),
 
-    snapshot?.preflight
-      ? React.createElement(
-          "section",
-          { className: "dmt-card" },
-          React.createElement("h3", { className: "dmt-card-title" }, copy.sectionPreflight),
-          ...snapshot.preflight.checks.map((c) =>
-            React.createElement(
-              "div",
-              {
-                key: c.id,
-                className: `dmt-alert ${c.status === "fail" ? "dmt-alert-error" : c.status === "pass" ? "dmt-alert-ok" : ""}`,
-              },
-              React.createElement("strong", null, `[${c.status.toUpperCase()}] ${c.id}: `),
-              c.message,
-              c.detail ? React.createElement("div", { className: "dmt-label" }, c.detail) : null,
-            ),
-          ),
-        )
-      : null,
+    React.createElement(DomainWizardCard, {
+      auth: snapshot?.cloudflareAuth,
+      initialHostname: draft.hostname,
+      busyAction,
+      copy,
+      onStartLogin: () => {
+        void runAction("wizard-login", () => tunnelApi.startCloudflareLogin());
+      },
+      onCancelLogin: () => {
+        void runAction("wizard-login-cancel", () => tunnelApi.cancelCloudflareLogin());
+      },
+      onClearAuth: () => {
+        void runAction("wizard-auth-clear", () => tunnelApi.clearCloudflareAuth());
+      },
+      onProvision: (req: DomainProvisionRequest) => {
+        void runAction(
+          "wizard-provision",
+          () => tunnelApi.provisionCloudflareDomain(req),
+          copy.wizardProvisionSuccess,
+        );
+      },
+    }),
+
+    React.createElement(MagpieKeyCard, {
+      hasMagpieApiKey: Boolean(snapshot?.hasMagpieApiKey),
+      magpieApiKeyPreview: snapshot?.magpieApiKeyPreview ?? null,
+      busyAction,
+      copy,
+      onSaveKey: (apiKey: string) =>
+        runAction(
+          "magpie-key-save",
+          () => tunnelApi.saveConfig({ magpieApiKey: apiKey }),
+          copy.magpieKeySavedOk,
+        ),
+      onDetectKey: () => {
+        void runAction(
+          "magpie-key-detect",
+          () => tunnelApi.detectMagpieKey(),
+          copy.magpieKeyDetectedOk,
+        );
+      },
+      onClearKey: () => {
+        void runAction(
+          "magpie-key-clear",
+          () => tunnelApi.saveConfig({ clearMagpieApiKey: true }),
+          copy.magpieKeyClearedOk,
+        );
+      },
+    }),
 
     React.createElement(
       "section",
@@ -285,7 +379,6 @@ export function ConfigPanel(props: ConfigPanelProps) {
         ),
       ),
       React.createElement("div", { className: "dmt-alert" }, copy.modeHints[draft.tunnelMode]),
-
       React.createElement(
         "div",
         { className: "dmt-grid" },
@@ -373,7 +466,7 @@ export function ConfigPanel(props: ConfigPanelProps) {
               React.createElement("input", {
                 className: "dmt-input",
                 type: "text",
-                placeholder: "C:\\Users\\...\\.cloudflared\\<uuid>.json",
+                placeholder: "C:\\Users\\...\\.dsh\\magpie-tunnel\\credentials\\<name>.json",
                 value: draft.credentialsFile,
                 onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
                   updateField("credentialsFile", e.target.value),
@@ -516,23 +609,25 @@ export function ConfigPanel(props: ConfigPanelProps) {
               onChange: (e: React.ChangeEvent<HTMLSelectElement>) =>
                 updateField("binaryStrategy", e.target.value as BinaryStrategy),
             },
-            React.createElement("option", { value: "auto" }, "auto (Managed -> System)"),
+            React.createElement("option", { value: "auto" }, "auto (Managed -> System PATH)"),
             React.createElement("option", { value: "managed" }, "managed (~/.dsh/magpie-tunnel/bin)"),
             React.createElement("option", { value: "system" }, "system (PATH / Custom)"),
           ),
         ),
-        React.createElement(
-          "label",
-          { className: "dmt-field" },
-          React.createElement("span", { className: "dmt-label" }, copy.fieldCustomBinary),
-          React.createElement("input", {
-            className: "dmt-input",
-            type: "text",
-            value: draft.customBinaryPath,
-            onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
-              updateField("customBinaryPath", e.target.value),
-          }),
-        ),
+        draft.engine === "cloudflared"
+          ? React.createElement(
+              "label",
+              { className: "dmt-field" },
+              React.createElement("span", { className: "dmt-label" }, copy.fieldCustomBinary),
+              React.createElement("input", {
+                className: "dmt-input",
+                type: "text",
+                value: draft.customBinaryPath,
+                onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+                  updateField("customBinaryPath", e.target.value),
+              }),
+            )
+          : null,
         draft.engine === "libcfd"
           ? React.createElement(
               "label",
@@ -648,6 +743,7 @@ export function ConfigPanel(props: ConfigPanelProps) {
             disabled: busyAction !== null,
             onClick: () => {
               if (typeof window === "undefined" || window.confirm(copy.purgeConfirm)) {
+                setVerifyResult(null);
                 void runAction("purge", () => tunnelApi.purge());
               }
             },

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,7 @@ const FAKE_SCRIPT = path.join(__dirname, "fixtures", "fake-cloudflared.mjs");
 describe("HTTP API routes and browserAuth cookie guard", () => {
   let tmpDir: string;
   let credsFile: string;
+  let fakeDshHome: string;
   let magpieServer: http.Server;
   let magpieUrl: string;
   let apiServer: http.Server;
@@ -22,6 +23,13 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
   beforeEach(async () => {
     tmpDir = await mkdtemp(path.join(os.tmpdir(), "dmt-routes-"));
     credsFile = path.join(tmpDir, "creds.json");
+    fakeDshHome = path.join(tmpDir, "fake-dsh");
+    await mkdir(fakeDshHome, { recursive: true });
+    await writeFile(
+      path.join(fakeDshHome, ".env"),
+      "MAGPIE_GATEWAY_KEY=sk-magpie-key-detectedfromenv9999\n",
+      "utf8",
+    );
     await writeFile(
       credsFile,
       JSON.stringify({ TunnelID: "t-1", TunnelSecret: "s-1", AccountTag: "a-1" }),
@@ -30,6 +38,11 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
 
     magpieServer = http.createServer((req, res) => {
       const proxied = Boolean(req.headers["x-forwarded-for"]);
+      if (req.headers.authorization === "Bearer sk-magpie-key-detectedfromenv9999") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "m1" }] }));
+        return;
+      }
       res.writeHead(proxied ? 401 : 200);
       res.end();
     });
@@ -37,8 +50,39 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
     const mAddr = magpieServer.address() as { port: number };
     magpieUrl = `http://127.0.0.1:${mAddr.port}`;
 
+    const dataDir = path.join(tmpDir, "data");
     manager = new TunnelManager({
-      dataDir: path.join(tmpDir, "data"),
+      dataDir,
+      magpieKeyDetectOptions: {
+        dshHomeDir: fakeDshHome,
+        env: {},
+      },
+      wizardOptions: {
+        systemCertPath: path.join(tmpDir, "no-system-cert.pem"),
+        execCommand: async (_bin, args) => {
+          if (args.includes("create")) {
+            const credIdx = args.indexOf("--credentials-file");
+            await writeFile(
+              args[credIdx + 1]!,
+              JSON.stringify({
+                AccountTag: "acc",
+                TunnelID: "aaaa1111-bbbb-2222-cccc-333333333333",
+                TunnelSecret: "secret==",
+              }),
+              "utf8",
+            );
+            return {
+              code: 0,
+              stdout: JSON.stringify({ id: "aaaa1111-bbbb-2222-cccc-333333333333" }),
+              stderr: "",
+            };
+          }
+          if (args.includes("route")) {
+            return { code: 0, stdout: "", stderr: "Added CNAME record" };
+          }
+          return { code: 1, stdout: "", stderr: "unknown" };
+        },
+      },
       engineOptions: {
         cloudflared: {
           commandOverride: {
@@ -106,25 +150,87 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
     expect(stateRes.status).toBe(200);
     const stateJson = (await stateRes.json()) as {
       cookieGateEnforced: boolean;
-      snapshot: { phase: string; tunnelMode: string };
+      snapshot: { phase: string; tunnelMode: string; hasMagpieApiKey: boolean };
     };
     expect(stateJson.cookieGateEnforced).toBe(true);
     expect(stateJson.snapshot.phase).toBe("stopped");
     expect(stateJson.snapshot.tunnelMode).toBe("quick");
+    expect(stateJson.snapshot.hasMagpieApiKey).toBe(false);
 
-    // Unauthenticated POSTs must be blocked
-    const unauthStart = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel/start`, { method: "POST" });
-    expect(unauthStart.status).toBe(401);
-
-    const unauthCfg = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel/config`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ hostname: "evil.example.com" }),
-    });
-    expect(unauthCfg.status).toBe(401);
+    // All mutating or secret-revealing POSTs must be blocked without session cookie
+    for (const ep of [
+      "/start",
+      "/config",
+      "/magpie-key/detect",
+      "/magpie-key/reveal",
+      "/cloudflare/login/start",
+      "/cloudflare/provision",
+      "/verify-public",
+    ]) {
+      const res = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel${ep}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      expect(res.status).toBe(401);
+    }
   });
 
-  it("allows authenticated GUI cookie to save config, mask tunnelToken, start, and stop", async () => {
+  it("supports Magpie key detect/mask/reveal and Cloudflare hosted domain provisioning", async () => {
+    const authHeaders = {
+      cookie: "dsh_session=signed-ok",
+      "content-type": "application/json",
+    };
+
+    // 1. Auto-detect Magpie API key from local DSH .env
+    const detectRes = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel/magpie-key/detect`, {
+      method: "POST",
+      headers: authHeaders,
+    });
+    expect(detectRes.status).toBe(200);
+    const detectJson = (await detectRes.json()) as {
+      ok: boolean;
+      config: { magpieApiKey: string };
+      snapshot: { hasMagpieApiKey: boolean; magpieApiKeyPreview: string | null };
+    };
+    expect(detectJson.ok).toBe(true);
+    expect(detectJson.config.magpieApiKey).toBe(""); // Never leaked in config object!
+    expect(detectJson.snapshot.hasMagpieApiKey).toBe(true);
+    expect(detectJson.snapshot.magpieApiKeyPreview).toMatch(/9999$/);
+
+    // 2. Authenticated reveal endpoint returns exact saved key for clipboard copy
+    const revealRes = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel/magpie-key/reveal`, {
+      method: "POST",
+      headers: authHeaders,
+    });
+    expect(revealRes.status).toBe(200);
+    const revealJson = (await revealRes.json()) as { ok: boolean; magpieApiKey: string };
+    expect(revealJson.ok).toBe(true);
+    expect(revealJson.magpieApiKey).toBe("sk-magpie-key-detectedfromenv9999");
+
+    // 3. Provision Cloudflare hosted domain (with plugin cert present)
+    await mkdir(path.dirname(manager.configStore.paths.pluginOriginCertPath), { recursive: true });
+    await writeFile(manager.configStore.paths.pluginOriginCertPath, "MOCK-CERT", "utf8");
+
+    const provRes = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel/cloudflare/provision`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ hostname: "magpie.newuser.dev" }),
+    });
+    expect(provRes.status).toBe(200);
+    const provJson = (await provRes.json()) as {
+      ok: boolean;
+      config: { tunnelMode: string; hostname: string; tunnelId: string; credentialsFile: string };
+      snapshot: { publicUrl: string };
+    };
+    expect(provJson.ok).toBe(true);
+    expect(provJson.config.tunnelMode).toBe("named");
+    expect(provJson.config.hostname).toBe("magpie.newuser.dev");
+    expect(provJson.config.tunnelId).toBe("aaaa1111-bbbb-2222-cccc-333333333333");
+    expect(provJson.snapshot.publicUrl).toBe("https://magpie.newuser.dev");
+  });
+
+  it("allows authenticated GUI cookie to save config, mask secrets, start, and stop", async () => {
     const authHeaders = {
       cookie: "dsh_session=signed-ok",
       "content-type": "application/json",
@@ -142,17 +248,20 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
         metricsPort: 20255,
         readyTimeoutMs: 5_000,
         tunnelToken: "secret-token-never-returned",
+        magpieApiKey: "sk-magpie-key-detectedfromenv9999",
       }),
     });
     expect(cfgRes.status).toBe(200);
     const cfgJson = (await cfgRes.json()) as {
       ok: boolean;
-      config: { tunnelToken: string };
-      snapshot: { hasTunnelToken: boolean };
+      config: { tunnelToken: string; magpieApiKey: string };
+      snapshot: { hasTunnelToken: boolean; hasMagpieApiKey: boolean };
     };
     expect(cfgJson.ok).toBe(true);
     expect(cfgJson.config.tunnelToken).toBe("");
+    expect(cfgJson.config.magpieApiKey).toBe("");
     expect(cfgJson.snapshot.hasTunnelToken).toBe(true);
+    expect(cfgJson.snapshot.hasMagpieApiKey).toBe(true);
 
     const startRes = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel/start`, {
       method: "POST",

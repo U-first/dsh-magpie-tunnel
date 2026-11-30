@@ -184,6 +184,87 @@ async function checkOriginAuthGuard(
   }
 }
 
+async function checkOriginAuthValid(
+  config: TunnelConfig,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<PreflightCheckResult> {
+  const apiKey = config.magpieApiKey.trim();
+  if (!apiKey) {
+    return {
+      id: "origin_auth_valid",
+      status: "skip",
+      message: "Magpie API key not set in plugin (optional; add or auto-detect to verify key)",
+      durationMs: 0,
+    };
+  }
+
+  const start = Date.now();
+  const probeUrl = `${config.originUrl.replace(/\/$/, "")}/v1/models`;
+  const hostHeader = config.hostname || "tunnel-preflight.invalid";
+  try {
+    const res = await fetchWithTimeout(
+      fetchImpl,
+      probeUrl,
+      {
+        method: "GET",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${apiKey}`,
+          "x-forwarded-for": "203.0.113.1",
+          "cf-connecting-ip": "203.0.113.1",
+          "x-real-ip": "203.0.113.1",
+          host: hostHeader,
+        },
+      },
+      timeoutMs,
+    );
+
+    if (res.status >= 200 && res.status < 300) {
+      const body = (await res.json().catch(() => null)) as { data?: unknown[] } | null;
+      const count = body && Array.isArray(body.data) ? body.data.length : null;
+      return {
+        id: "origin_auth_valid",
+        status: "pass",
+        message:
+          count !== null
+            ? `Saved Magpie API key authenticated successfully (HTTP ${res.status}, ${count} models)`
+            : `Saved Magpie API key authenticated successfully (HTTP ${res.status})`,
+        detail: "Bearer authentication succeeded with external proxy headers.",
+        durationMs: Date.now() - start,
+      };
+    }
+
+    if (res.status === 401 || res.status === 403) {
+      return {
+        id: "origin_auth_valid",
+        status: "fail",
+        message: `Saved Magpie API key was rejected by local Magpie (HTTP ${res.status})`,
+        detail:
+          "Check your Magpie gateway API key or click Auto-Detect to reload it from local DSH config.",
+        durationMs: Date.now() - start,
+      };
+    }
+
+    return {
+      id: "origin_auth_valid",
+      status: "warn",
+      message: `Authenticated Magpie probe returned unexpected HTTP ${res.status}`,
+      detail: probeUrl,
+      durationMs: Date.now() - start,
+    };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return {
+      id: "origin_auth_valid",
+      status: "fail",
+      message: "Failed to verify saved Magpie API key",
+      detail: reason,
+      durationMs: Date.now() - start,
+    };
+  }
+}
+
 async function checkConfigAndPort(
   config: TunnelConfig,
 ): Promise<{ check: PreflightCheckResult; selectedPort?: number }> {
@@ -193,7 +274,8 @@ async function checkConfigAndPort(
     const hintByMode: Record<TunnelConfig["tunnelMode"], string> = {
       quick: "Ensure originUrl is set (default: http://127.0.0.1:3425).",
       token: "Paste your Cloudflare Dashboard Tunnel Token and ensure originUrl is set.",
-      named: "Complete tunnelId, credentialsFile, hostname, and originUrl (or use Import Local Config).",
+      named:
+        "Use the in-plugin Cloudflare Domain Wizard to bind your domain, or click Import ~/.cloudflared Config.",
     };
     return {
       check: {
@@ -274,10 +356,11 @@ async function checkConfigAndPort(
 }
 
 /**
- * Runs the 3-gate preflight safety check before exposing local Magpie via Cloudflare Tunnel:
+ * Runs the 4-gate preflight safety check before exposing local Magpie via Cloudflare Tunnel:
  *   1. Local Magpie alive check
  *   2. Unauthenticated proxied request 401/403 anti-naked-exposure guard
- *   3. Tunnel config, credentials JSON readability, and metrics port availability
+ *   3. Authenticated Magpie API key verification (when key is configured in plugin)
+ *   4. Tunnel config, credentials JSON readability, and metrics port availability
  */
 export async function runPreflight(
   config: TunnelConfig,
@@ -293,11 +376,19 @@ export async function runPreflight(
   if (alive.status === "pass") {
     const authGuard = await checkOriginAuthGuard(config, fetchImpl, timeoutMs);
     checks.push(authGuard);
+    const authValid = await checkOriginAuthValid(config, fetchImpl, timeoutMs);
+    checks.push(authValid);
   } else {
     checks.push({
       id: "origin_auth_guard",
       status: "skip",
       message: "Skipped auth guard because local Magpie gateway is not reachable",
+      durationMs: 0,
+    });
+    checks.push({
+      id: "origin_auth_valid",
+      status: "skip",
+      message: "Skipped Magpie key verification because local Magpie gateway is not reachable",
       durationMs: 0,
     });
   }

@@ -39,6 +39,8 @@ export interface TunnelConfig {
   libcfdReleaseUrl: string;
   /** Cloudflare Dashboard remote-managed tunnel token (passed via TUNNEL_TOKEN env, never CLI args). */
   tunnelToken: string;
+  /** Optional local Magpie gateway API key for end-to-end verification and mobile copy card (masked in GET APIs). */
+  magpieApiKey: string;
   /** Cloudflare Named Tunnel UUID or name (used in 'named' mode). */
   tunnelId: string;
   /** Absolute path to Cloudflare credentials JSON file (<tunnelId>.json, used in 'named' mode). */
@@ -68,9 +70,15 @@ export interface TunnelConfig {
 export type TunnelConfigPatch = Partial<TunnelConfig> & {
   /** Explicitly clears a previously persisted tunnelToken when true. */
   clearTunnelToken?: boolean;
+  /** Explicitly clears a previously persisted magpieApiKey when true. */
+  clearMagpieApiKey?: boolean;
 };
 
-export type PreflightCheckId = "origin_alive" | "origin_auth_guard" | "config_and_port";
+export type PreflightCheckId =
+  | "origin_alive"
+  | "origin_auth_guard"
+  | "origin_auth_valid"
+  | "config_and_port";
 
 export type PreflightCheckStatus = "pass" | "fail" | "warn" | "skip";
 
@@ -118,9 +126,56 @@ export interface DownloadProgress {
   updatedAt: number;
 }
 
+export type CloudflareLoginPhase = "idle" | "authorizing" | "authorized" | "error";
+
+export interface CloudflareAuthStatus {
+  phase: CloudflareLoginPhase;
+  hasOriginCert: boolean;
+  certSource: "plugin" | "system" | "none";
+  certPath: string | null;
+  loginUrl: string | null;
+  error: string | null;
+  updatedAt: number;
+}
+
+export interface DomainProvisionRequest {
+  hostname: string;
+  tunnelName?: string;
+  overwriteDns?: boolean;
+}
+
+export interface DomainProvisionResult {
+  ok: boolean;
+  tunnelId?: string;
+  tunnelName?: string;
+  hostname?: string;
+  credentialsFile?: string;
+  dnsMessage?: string;
+  error?: string;
+}
+
+export interface MagpieKeyDetectResult {
+  found: boolean;
+  source: string | null;
+  maskedPreview: string | null;
+}
+
+export interface PublicVerifyResult {
+  ok: boolean;
+  checkedAt: number;
+  publicUrl: string;
+  unauthStatus: number | null;
+  unauthBlocked: boolean;
+  authStatus: number | null;
+  authOk: boolean;
+  modelCount: number | null;
+  latencyMs: number;
+  detail: string;
+}
+
 export type LogLevel = "info" | "warn" | "error" | "debug";
 
-export type LogSource = "manager" | "engine" | "preflight" | "binary";
+export type LogSource = "manager" | "engine" | "preflight" | "binary" | "wizard";
 
 export interface LogEntry {
   id: number;
@@ -140,6 +195,9 @@ export interface TunnelSnapshot {
   publicUrl: string | null;
   ephemeralPublicUrl: string | null;
   hasTunnelToken: boolean;
+  hasMagpieApiKey: boolean;
+  magpieApiKeyPreview: string | null;
+  cloudflareAuth: CloudflareAuthStatus;
   originUrl: string;
   protocol: TunnelProtocol;
   metricsPort: number | null;
@@ -179,4 +237,9 @@ export interface ActionApiResponse {
   config?: TunnelConfig;
   preflight?: PreflightReport;
   importResult?: LocalImportResult;
+  cloudflareAuth?: CloudflareAuthStatus;
+  provisionResult?: DomainProvisionResult;
+  magpieKeyDetect?: MagpieKeyDetectResult;
+  publicVerify?: PublicVerifyResult;
+  magpieApiKey?: string;
 }

@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { API_PREFIX, PLUGIN_VERSION } from "../shared/defaults.js";
 import { cloneConfigForDisplay } from "../shared/redact.js";
-import type { StateApiResponse } from "../shared/types.js";
+import type { DomainProvisionRequest, StateApiResponse } from "../shared/types.js";
 import type { TunnelManager } from "./tunnel-manager.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -103,8 +103,8 @@ function resolveConnectionService(
 
 /**
  * Registers all `/dsh-magpie-tunnel/*` HTTP endpoints on DSH's shared webServer.
- * Every mutating POST route is guarded by DSH's signed browserAuth session cookie so
- * shell scripts or AI agents cannot toggle public internet exposure without the human GUI.
+ * Every mutating or secret-revealing POST route is guarded by DSH's signed browserAuth session
+ * cookie so shell scripts or AI agents cannot toggle exposure or read keys without the human GUI.
  */
 export function registerTunnelRoutes(
   scoped: CordisScopeLike,
@@ -140,39 +140,36 @@ export function registerTunnelRoutes(
     handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
   ): (() => void) => {
     const fullPath = `${API_PREFIX}${suffix}`;
-    const registerFn = () =>
-      webServer.register({
-        kind: "exact",
-        path: fullPath,
-        handler: async (req, res) => {
-          try {
-            await handler(req, res);
-          } catch (err) {
-            sendJson(res, 500, {
-              ok: false,
-              error: err instanceof Error ? err.message : String(err),
-            });
-          }
-        },
-      });
+    const wrapped = async (req: IncomingMessage, res: ServerResponse) => {
+      try {
+        await handler(req, res);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        sendJson(res, 500, { ok: false, error: message });
+      }
+    };
 
+    let dispose: (() => void) | void;
     if (typeof scoped.effect === "function") {
-      const dispose = scoped.effect(registerFn, `dsh-magpie-tunnel:route:${suffix}`);
-      return typeof dispose === "function" ? dispose : () => {};
+      dispose = scoped.effect(
+        () => webServer.register({ kind: "exact", path: fullPath, handler: wrapped }),
+        `route:${fullPath}`,
+      );
+    } else {
+      dispose = webServer.register({ kind: "exact", path: fullPath, handler: wrapped });
     }
-    const dispose = registerFn();
     return typeof dispose === "function" ? dispose : () => {};
   };
 
   const requirePostAuth = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (req.method !== "POST") {
-      sendJson(res, 405, { ok: false, error: "Method Not Allowed (expected POST)" });
+      sendJson(res, 405, { ok: false, error: "Method Not Allowed (use POST)" });
       return false;
     }
     if (!checkMutationAuth(req)) {
       sendJson(res, 401, {
         ok: false,
-        error: "Unauthorized: valid DSH browser session cookie required for tunnel control",
+        error: "Unauthorized: tunnel control endpoints require an authenticated DSH Web GUI session.",
       });
       return false;
     }
@@ -245,6 +242,86 @@ export function registerTunnelRoutes(
       if (!requirePostAuth(req, res)) return;
       const { report, snapshot } = await manager.runPreflightCheck();
       sendJson(res, 200, { ok: report.ok, preflight: report, snapshot });
+    }),
+  );
+
+  disposers.push(
+    addRoute("/verify-public", async (req, res) => {
+      if (!requirePostAuth(req, res)) return;
+      const result = await manager.verifyPublicConnection();
+      sendJson(res, 200, result);
+    }),
+  );
+
+  disposers.push(
+    addRoute("/cloudflare/login/start", async (req, res) => {
+      if (!requirePostAuth(req, res)) return;
+      const result = await manager.startCloudflareLogin();
+      sendJson(res, result.ok ? 200 : 409, result);
+    }),
+  );
+
+  disposers.push(
+    addRoute("/cloudflare/login/cancel", async (req, res) => {
+      if (!requirePostAuth(req, res)) return;
+      const result = await manager.cancelCloudflareLogin();
+      sendJson(res, 200, result);
+    }),
+  );
+
+  disposers.push(
+    addRoute("/cloudflare/logout", async (req, res) => {
+      if (!requirePostAuth(req, res)) return;
+      const result = await manager.clearCloudflareAuth();
+      sendJson(res, 200, result);
+    }),
+  );
+
+  disposers.push(
+    addRoute("/cloudflare/provision", async (req, res) => {
+      if (!requirePostAuth(req, res)) return;
+      const body = await readJsonBody(req);
+      if (!body.ok) {
+        sendJson(res, 400, { ok: false, error: body.error });
+        return;
+      }
+      const raw = (body.value && typeof body.value === "object"
+        ? body.value
+        : {}) as Partial<DomainProvisionRequest>;
+      const result = await manager.provisionCloudflareDomain({
+        hostname: typeof raw.hostname === "string" ? raw.hostname : "",
+        tunnelName: typeof raw.tunnelName === "string" ? raw.tunnelName : undefined,
+        overwriteDns: typeof raw.overwriteDns === "boolean" ? raw.overwriteDns : true,
+      });
+      sendJson(res, result.ok ? 200 : 400, {
+        ok: result.ok,
+        error: result.error,
+        provisionResult: result.provisionResult,
+        config: cloneConfigForDisplay(result.config),
+        snapshot: result.snapshot,
+      });
+    }),
+  );
+
+  disposers.push(
+    addRoute("/magpie-key/detect", async (req, res) => {
+      if (!requirePostAuth(req, res)) return;
+      const result = await manager.detectAndSaveMagpieKey();
+      sendJson(res, 200, {
+        ok: result.ok,
+        error: result.error,
+        magpieKeyDetect: result.magpieKeyDetect,
+        config: cloneConfigForDisplay(result.config),
+        snapshot: result.snapshot,
+      });
+    }),
+  );
+
+  disposers.push(
+    addRoute("/magpie-key/reveal", async (req, res) => {
+      if (!requirePostAuth(req, res)) return;
+      const result = await manager.revealMagpieApiKey();
+      sendJson(res, result.ok ? 200 : 404, result);
     }),
   );
 
