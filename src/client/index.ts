@@ -79,7 +79,10 @@ export function apply(ctx: ClientContextLike): void {
       return React.createElement(ConfigPanel, { copy: getCopy(locale) });
     };
 
-    const NavIconEntry: React.FC = () => React.createElement(TunnelIcon, { size: 16 });
+    const NavIconEntry: React.FC<{ size?: number }> = (props) =>
+      React.createElement(TunnelIcon, {
+        size: typeof props?.size === "number" ? props.size : 16,
+      });
 
     // 1. Sidebar footer quick toggle + status indicator
     registerSafe(
@@ -112,7 +115,8 @@ export function apply(ctx: ClientContextLike): void {
       SETTINGS_ICON_SLOT,
       {
         name: SETTINGS_ICON_SLOT,
-        key: SETTINGS_ENTRY_ID,
+        id: SETTINGS_ENTRY_ID,
+        order: 64,
         label: () => getCopy(detectLocale(ctx)).settingsNav,
       },
       NavIconEntry,
