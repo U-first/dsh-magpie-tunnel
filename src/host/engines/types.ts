@@ -21,8 +21,11 @@ export interface EngineStartContext {
 export interface EngineRunningHandle {
   engineId: TunnelEngineId;
   pid: number | null;
-  metricsPort: number;
-  child: ChildProcess;
+  metricsPort: number | null;
+  /** Child process handle for sidecar-based engines (omitted for in-process engines like worker-ws). */
+  child?: ChildProcess;
+  /** Engine-private in-process session handle (used by zero-binary worker-ws). */
+  session?: unknown;
   runtimeConfigPath?: string;
   stopping: boolean;
 }
@@ -35,7 +38,7 @@ export interface EngineHealthResult {
 
 /**
  * Pluggable sidecar engine abstraction.
- * Keeps TunnelManager completely decoupled from cloudflared vs. Phase 3 libcfd specifics.
+ * Keeps TunnelManager completely decoupled from worker-ws vs. cloudflared specifics.
  */
 export interface TunnelEngine {
   readonly id: TunnelEngineId;

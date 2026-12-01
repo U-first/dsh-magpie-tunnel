@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { maskSecretPreview, redactSensitive } from "../shared/redact.js";
 import type { MagpieKeyDetectResult, PublicVerifyResult } from "../shared/types.js";
+import { httpsGetViaDoH } from "./net/doh-resolver.js";
 
 export interface MagpieKeyDetectOptions {
   dshHomeDir?: string;
@@ -189,11 +190,27 @@ export async function verifyPublicEndpoint(
   magpieApiKey: string,
   options: PublicVerifyOptions = {},
 ): Promise<PublicVerifyResult> {
+  const usesCustomFetch = typeof options.fetchImpl === "function";
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 8_000;
   const base = publicUrl.replace(/\/$/, "");
   const modelsUrl = `${base}/v1/models`;
   const start = Date.now();
+
+  const requestModels = async (
+    headers: Record<string, string>,
+  ): Promise<{ status: number; bodyText: string }> => {
+    try {
+      const res = await fetchWithTimeout(fetchImpl, modelsUrl, { method: "GET", headers }, timeoutMs);
+      return { status: res.status, bodyText: await res.text() };
+    } catch (err) {
+      if (!usesCustomFetch && modelsUrl.startsWith("https://")) {
+        const { response } = await httpsGetViaDoH(modelsUrl, { headers, timeoutMs });
+        return { status: response.status, bodyText: response.body };
+      }
+      throw err;
+    }
+  };
 
   let unauthStatus: number | null = null;
   let unauthBlocked = false;
@@ -202,12 +219,7 @@ export async function verifyPublicEndpoint(
   let modelCount: number | null = null;
 
   try {
-    const unauthRes = await fetchWithTimeout(
-      fetchImpl,
-      modelsUrl,
-      { method: "GET", headers: { accept: "application/json" } },
-      timeoutMs,
-    );
+    const unauthRes = await requestModels({ accept: "application/json" });
     unauthStatus = unauthRes.status;
     unauthBlocked = unauthStatus === 401 || unauthStatus === 403;
   } catch (err) {
@@ -229,22 +241,20 @@ export async function verifyPublicEndpoint(
   const cleanedKey = magpieApiKey.trim();
   if (cleanedKey) {
     try {
-      const authRes = await fetchWithTimeout(
-        fetchImpl,
-        modelsUrl,
-        {
-          method: "GET",
-          headers: {
-            accept: "application/json",
-            authorization: `Bearer ${cleanedKey}`,
-          },
-        },
-        timeoutMs,
-      );
+      const authRes = await requestModels({
+        accept: "application/json",
+        authorization: `Bearer ${cleanedKey}`,
+      });
       authStatus = authRes.status;
       authOk = authStatus >= 200 && authStatus < 300;
       if (authOk) {
-        const body = (await authRes.json().catch(() => null)) as { data?: unknown[] } | null;
+        const body = (() => {
+          try {
+            return JSON.parse(authRes.bodyText) as { data?: unknown[] };
+          } catch {
+            return null;
+          }
+        })();
         if (body && Array.isArray(body.data)) {
           modelCount = body.data.length;
         }

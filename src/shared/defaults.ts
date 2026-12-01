@@ -1,7 +1,7 @@
 import type { CloudflareAuthStatus, DownloadProgress, TunnelConfig } from "./types.js";
 
 export const PACKAGE_ID = "dsh-magpie-tunnel";
-export const PLUGIN_VERSION = "0.3.3";
+export const PLUGIN_VERSION = "1.0.0";
 export const API_PREFIX = "/dsh-magpie-tunnel";
 export const TOOL_STATUS_NAME = "magpie_tunnel_status";
 
@@ -14,12 +14,12 @@ export const MAX_LOG_ENTRIES = 400;
 
 export const DEFAULT_CONFIG: Readonly<TunnelConfig> = Object.freeze({
   tunnelMode: "named",
-  engine: "cloudflared",
+  engine: "worker-ws",
   binaryStrategy: "auto",
   autoInstallBinary: true,
   customBinaryPath: "",
-  libcfdBinaryPath: "",
-  libcfdReleaseUrl: "",
+  workerUrl: "",
+  workerSecret: "",
   tunnelToken: "",
   magpieApiKey: "",
   tunnelId: "",

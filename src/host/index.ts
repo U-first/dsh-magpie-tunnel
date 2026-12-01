@@ -85,12 +85,13 @@ function registerReadOnlyStatusTool(
             const lines = [
               "dsh-magpie-tunnel status",
               `- phase: ${snapshot.phase}`,
-              `- tunnelMode: ${snapshot.tunnelMode}`,
               `- engine: ${snapshot.engineId}`,
+              `- tunnelMode: ${snapshot.tunnelMode}`,
               `- publicUrl: ${snapshot.publicUrl ?? "(not running / not configured)"}`,
               `- originUrl: ${snapshot.originUrl}`,
               `- protocol: ${snapshot.protocol}`,
               `- pid: ${snapshot.pid ?? "none"}`,
+              `- workerSecret: ${snapshot.hasWorkerSecret ? "configured (masked)" : "not configured"}`,
               `- cloudflareAuth: ${snapshot.cloudflareAuth.phase} (${snapshot.cloudflareAuth.certSource})`,
               `- magpieApiKey: ${snapshot.hasMagpieApiKey ? `configured (${snapshot.magpieApiKeyPreview ?? "masked"})` : "not configured"}`,
               `- binary: ${snapshot.binaryInfo?.source ?? "unknown"} (${snapshot.binaryInfo?.version ?? "n/a"})`,
@@ -118,8 +119,12 @@ function registerReadOnlyStatusTool(
             return { report: lines.join("\n") };
           },
         });
-        if (typeof dispose === "function" && typeof scoped.on === "function") {
-          scoped.on("dispose", dispose);
+        if (typeof dispose === "function") {
+          if (typeof scoped.effect === "function") {
+            scoped.effect(() => dispose, "magpie-tunnel-status-tool");
+          } else if (typeof scoped.on === "function") {
+            scoped.on("dispose", dispose);
+          }
         }
       } catch (err) {
         warn(`Could not register ${TOOL_STATUS_NAME}: ${String(err)}`);
@@ -153,20 +158,25 @@ export function apply(ctx: CordisContextLike): void {
 
     void manager.bootstrapOnLoad().catch(() => {});
 
+    let cleanedUp = false;
     const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
       void manager.dispose().catch(() => {});
     };
-    if (typeof ctx.on === "function") {
-      ctx.on("dispose", cleanup);
-    }
     const onProcessExit = () => {
-      void manager.dispose().catch(() => {});
+      cleanup();
     };
     process.once("beforeExit", onProcessExit);
+    const detachAndCleanup = () => {
+      process.off("beforeExit", onProcessExit);
+      cleanup();
+    };
+    if (typeof ctx.effect === "function") {
+      ctx.effect(() => detachAndCleanup, "magpie-tunnel-manager-dispose");
+    }
     if (typeof ctx.on === "function") {
-      ctx.on("dispose", () => {
-        process.off("beforeExit", onProcessExit);
-      });
+      ctx.on("dispose", detachAndCleanup);
     }
   } catch (err) {
     warn(`apply() failed safely: ${String(err)}`);

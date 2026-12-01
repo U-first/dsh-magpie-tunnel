@@ -5,6 +5,8 @@ import type {
   LogsApiResponse,
   StateApiResponse,
   TunnelConfigPatch,
+  WorkerDeployRequest,
+  WorkerInspectRequest,
 } from "../shared/types.js";
 
 function apiUrl(suffix: string): string {
@@ -72,6 +74,20 @@ export const tunnelApi = {
 
   provisionCloudflareDomain(payload: DomainProvisionRequest): Promise<ActionApiResponse> {
     return requestJson<ActionApiResponse>("/cloudflare/provision", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  inspectCloudflareWorker(payload: WorkerInspectRequest): Promise<ActionApiResponse> {
+    return requestJson<ActionApiResponse>("/worker/inspect", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deployCloudflareWorker(payload: WorkerDeployRequest): Promise<ActionApiResponse> {
+    return requestJson<ActionApiResponse>("/worker/deploy", {
       method: "POST",
       body: JSON.stringify(payload),
     });

@@ -27,15 +27,23 @@ describe("configuration validation and normalization", () => {
     expect(normalizeOriginUrl("").ok).toBe(false);
   });
 
-  it("checks mode-aware completeness for named and token modes", () => {
-    // Token mode requires tunnelToken
-    expect(checkConfigCompleteness({ ...DEFAULT_CONFIG, tunnelMode: "token", tunnelToken: "" })).toEqual({
+  it("checks engine- and mode-aware completeness for worker-ws, named, and token modes", () => {
+    // Cloudflared token mode requires tunnelToken
+    expect(
+      checkConfigCompleteness({
+        ...DEFAULT_CONFIG,
+        engine: "cloudflared",
+        tunnelMode: "token",
+        tunnelToken: "",
+      }),
+    ).toEqual({
       complete: false,
       missing: ["tunnelToken"],
     });
     expect(
       checkConfigCompleteness({
         ...DEFAULT_CONFIG,
+        engine: "cloudflared",
         tunnelMode: "token",
         tunnelToken: "eyJhIjoiMSIsInQiOiIyIiwicyI6IjMifQ==",
       }),
@@ -44,16 +52,40 @@ describe("configuration validation and normalization", () => {
       missing: [],
     });
 
-    // Named mode requires tunnelId, credentialsFile, and hostname
-    expect(checkConfigCompleteness({ ...DEFAULT_CONFIG, tunnelMode: "named" })).toEqual({
+    // Cloudflared named mode requires tunnelId, credentialsFile, and hostname
+    expect(
+      checkConfigCompleteness({
+        ...DEFAULT_CONFIG,
+        engine: "cloudflared",
+        tunnelMode: "named",
+      }),
+    ).toEqual({
       complete: false,
       missing: ["tunnelId", "credentialsFile", "hostname"],
+    });
+
+    // Default zero-binary worker-ws engine requires workerUrl (or hostname) and workerSecret
+    expect(checkConfigCompleteness({ ...DEFAULT_CONFIG })).toEqual({
+      complete: false,
+      missing: ["workerUrl", "workerSecret"],
+    });
+    expect(
+      checkConfigCompleteness({
+        ...DEFAULT_CONFIG,
+        engine: "worker-ws",
+        workerUrl: "https://magpie.example.com",
+        workerSecret: "super-secret-value-1234",
+      }),
+    ).toEqual({
+      complete: true,
+      missing: [],
     });
   });
 
   it("merges valid patches, preserves masked tunnelToken, and rejects invalid fields", () => {
     const ok = validateConfigPatch(
       {
+        engine: "cloudflared",
         tunnelMode: "named",
         hostname: "https://magpie.ohmyai.de5.net/",
         tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
@@ -91,13 +123,31 @@ describe("configuration validation and normalization", () => {
       expect(cleared.config.tunnelToken).toBe("");
     }
 
+    // Empty workerSecret in GUI save preserves persisted secret unless clearWorkerSecret is set
+    const withWorkerSecret = {
+      ...DEFAULT_CONFIG,
+      engine: "worker-ws" as const,
+      workerUrl: "https://magpie.example.com",
+      workerSecret: "persisted-worker-secret",
+    };
+    const preservedSecret = validateConfigPatch({ workerSecret: "" }, withWorkerSecret);
+    expect(preservedSecret.ok).toBe(true);
+    if (preservedSecret.ok) {
+      expect(preservedSecret.config.workerSecret).toBe("persisted-worker-secret");
+    }
+    const clearedSecret = validateConfigPatch({ clearWorkerSecret: true }, withWorkerSecret);
+    expect(clearedSecret.ok).toBe(true);
+    if (clearedSecret.ok) {
+      expect(clearedSecret.config.workerSecret).toBe("");
+    }
+
     const bad = validateConfigPatch({
       tunnelMode: "quick",
       hostname: "invalid_host",
       protocol: "websocket",
       metricsPort: 80,
       engine: "unknown",
-      libcfdReleaseUrl: "ftp://bad.example.com/release",
+      workerUrl: "ftp://bad.example.com/worker",
     });
     expect(bad.ok).toBe(false);
     if (!bad.ok) {

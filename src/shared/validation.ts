@@ -9,7 +9,7 @@ import type {
 } from "./types.js";
 
 const VALID_MODES = new Set<TunnelMode>(["named", "token"]);
-const VALID_ENGINES = new Set<TunnelEngineId>(["cloudflared", "libcfd"]);
+const VALID_ENGINES = new Set<TunnelEngineId>(["worker-ws", "cloudflared"]);
 const VALID_STRATEGIES = new Set<BinaryStrategy>(["auto", "managed", "system"]);
 const VALID_PROTOCOLS = new Set<TunnelProtocol>(["http2", "quic", "auto"]);
 const VALID_IP_VERSIONS = new Set<EdgeIpVersion>(["auto", "4", "6"]);
@@ -150,33 +150,48 @@ export function validateConfigPatch(
     }
   }
 
-  if ("libcfdBinaryPath" in patch && patch.libcfdBinaryPath !== undefined) {
-    if (typeof patch.libcfdBinaryPath === "string") {
-      next.libcfdBinaryPath = patch.libcfdBinaryPath.trim();
-    } else {
-      errors.push("libcfdBinaryPath must be a string");
-    }
-  }
-
-  if ("libcfdReleaseUrl" in patch && patch.libcfdReleaseUrl !== undefined) {
-    if (typeof patch.libcfdReleaseUrl === "string") {
-      const cleaned = patch.libcfdReleaseUrl.trim();
+  if ("workerUrl" in patch && patch.workerUrl !== undefined) {
+    if (typeof patch.workerUrl === "string") {
+      const cleaned = patch.workerUrl.trim();
       if (!cleaned) {
-        next.libcfdReleaseUrl = "";
+        next.workerUrl = "";
       } else {
         try {
           const parsed = new URL(cleaned);
-          if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-            errors.push("libcfdReleaseUrl must use http:// or https://");
+          if (
+            parsed.protocol !== "https:" &&
+            parsed.protocol !== "http:" &&
+            parsed.protocol !== "wss:" &&
+            parsed.protocol !== "ws:"
+          ) {
+            errors.push("workerUrl must use https://, http://, wss://, or ws://");
           } else {
-            next.libcfdReleaseUrl = cleaned;
+            next.workerUrl = cleaned.replace(/\/+$/, "");
           }
         } catch {
-          errors.push(`Invalid libcfdReleaseUrl: ${cleaned}`);
+          errors.push(`Invalid workerUrl: ${cleaned}`);
         }
       }
     } else {
-      errors.push("libcfdReleaseUrl must be a string");
+      errors.push("workerUrl must be a string");
+    }
+  }
+
+  if (patch.clearWorkerSecret === true) {
+    next.workerSecret = "";
+  } else if ("workerSecret" in patch && patch.workerSecret !== undefined) {
+    if (typeof patch.workerSecret === "string") {
+      const cleaned = patch.workerSecret.trim();
+      if (cleaned) {
+        if (/\s/.test(cleaned)) {
+          errors.push("workerSecret must not contain whitespace or line breaks");
+        } else {
+          next.workerSecret = cleaned;
+        }
+      }
+      // Empty string intentionally preserves existing persisted secret (masked in GET APIs).
+    } else {
+      errors.push("workerSecret must be a string");
     }
   }
 
@@ -353,7 +368,17 @@ export function checkConfigCompleteness(config: TunnelConfig): {
     missing.push("originUrl");
   }
 
-  if (config.tunnelMode === "token") {
+  if (config.engine === "worker-ws") {
+    const hasEndpoint =
+      Boolean(config.workerUrl.trim()) ||
+      (Boolean(config.hostname.trim()) && isValidHostname(config.hostname));
+    if (!hasEndpoint) {
+      missing.push("workerUrl");
+    }
+    if (!config.workerSecret.trim()) {
+      missing.push("workerSecret");
+    }
+  } else if (config.tunnelMode === "token") {
     if (!config.tunnelToken.trim()) {
       missing.push("tunnelToken");
     }

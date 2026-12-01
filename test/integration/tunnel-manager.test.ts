@@ -85,9 +85,27 @@ describe("TunnelManager full lifecycle integration", () => {
     return mgr;
   }
 
-  it("fails fast with actionable wizard guidance when started unconfigured on a fresh PC", async () => {
+  it("defaults brand-new installs to zero-binary worker-ws with zero binary downloads on bootstrapOnLoad()", async () => {
+    const mgr = createManager("normal");
+    await mgr.bootstrapOnLoad();
+
+    const snap = await mgr.getSnapshot({ refreshBinary: true });
+    expect(snap.phase).toBe("stopped");
+    expect(snap.engineId).toBe("worker-ws");
+    expect(snap.binaryInfo?.source).toBe("builtin");
+    expect(snap.downloadProgress.state).toBe("idle");
+
+    await mgr.updateConfig({ originUrl, readyTimeoutMs: 5_000 });
+    const startRes = await mgr.start();
+    expect(startRes.ok).toBe(false);
+    expect(startRes.snapshot.phase).toBe("error");
+    expect(startRes.error).toMatch(/1-Click Edge Worker Deploy Wizard/i);
+  });
+
+  it("fails fast with actionable wizard guidance when cloudflared is started unconfigured on a fresh PC", async () => {
     const mgr = createManager("normal");
     await mgr.updateConfig({
+      engine: "cloudflared",
       originUrl,
       metricsPort: 20250,
       readyTimeoutMs: 5_000,
@@ -104,6 +122,7 @@ describe("TunnelManager full lifecycle integration", () => {
   it("surfaces redacted stderr error detail when cloudflared exits prematurely during startup", async () => {
     const mgr = createManager("crash_early");
     await mgr.updateConfig({
+      engine: "cloudflared",
       tunnelMode: "named",
       tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
       credentialsFile: credsFile,
@@ -179,6 +198,7 @@ describe("TunnelManager full lifecycle integration", () => {
     activeManagers.push(mgr);
 
     await mgr.updateConfig({
+      engine: "cloudflared",
       tunnelMode: "named",
       tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
       credentialsFile: credsFile,
@@ -259,7 +279,9 @@ describe("TunnelManager full lifecycle integration", () => {
     });
     activeManagers.push(mgr);
 
-    // Even with zero user config and autoStart=false, bootstrapOnLoad() fetches the kernel immediately
+    await mgr.updateConfig({ engine: "cloudflared" });
+
+    // Even with zero user config and autoStart=false, bootstrapOnLoad() fetches the cloudflared kernel
     // and deduplicates with any concurrent installManagedBinary() call.
     const [_, manualRes] = await Promise.all([mgr.bootstrapOnLoad(), mgr.installManagedBinary()]);
     expect(downloadHits).toBe(1);
@@ -299,7 +321,7 @@ describe("TunnelManager full lifecycle integration", () => {
     });
     activeManagers.push(mgr);
 
-    await mgr.updateConfig({ autoInstallBinary: false });
+    await mgr.updateConfig({ engine: "cloudflared", autoInstallBinary: false });
     await mgr.bootstrapOnLoad();
 
     expect(fetchHits).toBe(0);
@@ -311,6 +333,7 @@ describe("TunnelManager full lifecycle integration", () => {
     const mgr = createManager("normal");
     const secretToken = "eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJhYmNkZWZnaGlqa2xtbm9wIiwicyI6InNlY3JldF92YWx1ZSJ9";
     await mgr.updateConfig({
+      engine: "cloudflared",
       tunnelMode: "token",
       tunnelToken: secretToken,
       hostname: "magpie.ohmyai.de5.net",
@@ -336,6 +359,7 @@ describe("TunnelManager full lifecycle integration", () => {
   it("starts named mode, redacts sidecar logs, serializes concurrent starts, and stops cleanly", async () => {
     const mgr = createManager("normal");
     const cfgRes = await mgr.updateConfig({
+      engine: "cloudflared",
       tunnelMode: "named",
       tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
       credentialsFile: credsFile,
@@ -371,6 +395,7 @@ describe("TunnelManager full lifecycle integration", () => {
   it("transitions to error when sidecar crashes unexpectedly after becoming ready", async () => {
     const mgr = createManager("crash_later");
     await mgr.updateConfig({
+      engine: "cloudflared",
       tunnelMode: "named",
       tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
       credentialsFile: credsFile,
@@ -390,27 +415,25 @@ describe("TunnelManager full lifecycle integration", () => {
     expect(snap.lastError).toContain("ERR simulated unexpected sidecar crash");
   });
 
-  it("fails gracefully when Phase 3 libcfd engine binary is not installed and no release URL is set", async () => {
+  it("fails gracefully in preflight when worker-ws engine is missing workerUrl or workerSecret", async () => {
     const mgr = createManager("normal");
     await mgr.updateConfig({
-      engine: "libcfd",
-      tunnelMode: "named",
-      tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
-      credentialsFile: credsFile,
-      hostname: "magpie.ohmyai.de5.net",
+      engine: "worker-ws",
       originUrl,
-      metricsPort: 20253,
+      workerUrl: "",
+      workerSecret: "",
     });
 
     const res = await mgr.start();
     expect(res.ok).toBe(false);
-    expect(res.error).toMatch(/libcfd/i);
+    expect(res.error).toMatch(/workerUrl|workerSecret/i);
     expect(res.snapshot.phase).toBe("error");
   });
 
   it("stops tunnel and removes entire private data directory on purgeAllData()", async () => {
     const mgr = createManager("normal");
     await mgr.updateConfig({
+      engine: "cloudflared",
       tunnelMode: "named",
       tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
       credentialsFile: credsFile,

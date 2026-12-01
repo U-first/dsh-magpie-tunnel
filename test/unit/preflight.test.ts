@@ -66,6 +66,7 @@ describe("4-gate preflight safety checks", () => {
   function makeConfig(originUrl: string, overrides: Partial<TunnelConfig> = {}): TunnelConfig {
     return {
       ...DEFAULT_CONFIG,
+      engine: "cloudflared",
       tunnelMode: "named",
       tunnelId: "87aabbd3-b2bb-4978-a966-a7f91ecd8e64",
       credentialsFile: credsFile,
@@ -108,12 +109,29 @@ describe("4-gate preflight safety checks", () => {
     expect(badReport.checks.find((c) => c.id === "origin_auth_valid")?.status).toBe("fail");
   });
 
-  it("fails Gate 4 with actionable domain-wizard hint when fresh named config is incomplete", async () => {
+  it("fails Gate 4 with actionable deploy-wizard hint when fresh worker-ws config is incomplete", async () => {
     const { server, url } = await startMockOrigin(401);
     servers.push(server);
 
     const report = await runPreflight({
       ...DEFAULT_CONFIG,
+      originUrl: url,
+      metricsPort: 20259,
+    });
+    expect(report.ok).toBe(false);
+    expect(report.checks.find((c) => c.id === "origin_auth_guard")?.status).toBe("pass");
+    const cfgCheck = report.checks.find((c) => c.id === "config_and_port");
+    expect(cfgCheck?.status).toBe("fail");
+    expect(cfgCheck?.detail).toMatch(/1-Click Edge Worker Deploy Wizard/i);
+  });
+
+  it("fails Gate 4 with actionable domain-wizard hint when fresh cloudflared named config is incomplete", async () => {
+    const { server, url } = await startMockOrigin(401);
+    servers.push(server);
+
+    const report = await runPreflight({
+      ...DEFAULT_CONFIG,
+      engine: "cloudflared",
       tunnelMode: "named",
       originUrl: url,
       metricsPort: 20259,
@@ -131,6 +149,7 @@ describe("4-gate preflight safety checks", () => {
 
     const missing = await runPreflight({
       ...DEFAULT_CONFIG,
+      engine: "cloudflared",
       tunnelMode: "token",
       tunnelToken: "",
       originUrl: url,
@@ -141,6 +160,7 @@ describe("4-gate preflight safety checks", () => {
 
     const ok = await runPreflight({
       ...DEFAULT_CONFIG,
+      engine: "cloudflared",
       tunnelMode: "token",
       tunnelToken: "eyJhIjoiMSIsInQiOiIyIiwicyI6IjMifQ==",
       originUrl: url,

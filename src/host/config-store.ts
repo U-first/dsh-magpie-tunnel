@@ -9,19 +9,28 @@ import { resolvePluginPaths, type PluginPaths } from "./paths.js";
  * Migrates legacy persisted configs:
  * - v0.2.0 / v0.3.0 configs using the removed `quick` mode -> `named`
  * - v0.1.0 configs without `tunnelMode` -> `named`
+ * - v0.1.0 - v0.3.x configs using the removed `libcfd` placeholder -> `cloudflared`
+ * - v0.1.0 - v0.3.x configs without an explicit `engine` field that have cloudflared credentials/token -> `cloudflared`
  */
 function migrateLegacyConfigObject(parsed: unknown): unknown {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return parsed;
   }
-  const obj = parsed as Record<string, unknown>;
-  if (obj.tunnelMode === "quick") {
-    return { ...obj, tunnelMode: "named" };
+  const obj = { ...(parsed as Record<string, unknown>) };
+  if (obj.tunnelMode === "quick" || !("tunnelMode" in obj) || obj.tunnelMode === undefined) {
+    obj.tunnelMode = "named";
   }
-  if ("tunnelMode" in obj && obj.tunnelMode !== undefined) {
-    return obj;
+  if (obj.engine === "libcfd") {
+    obj.engine = "cloudflared";
+  } else if (
+    (!("engine" in obj) || obj.engine === undefined) &&
+    (Boolean(obj.tunnelId) || Boolean(obj.credentialsFile) || Boolean(obj.tunnelToken)) &&
+    !obj.workerUrl &&
+    !obj.workerSecret
+  ) {
+    obj.engine = "cloudflared";
   }
-  return { ...obj, tunnelMode: "named" };
+  return obj;
 }
 
 /**

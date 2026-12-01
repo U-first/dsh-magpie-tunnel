@@ -57,6 +57,38 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
         dshHomeDir: fakeDshHome,
         env: {},
       },
+      workerDeployerOptions: {
+        workerSource: "export class TunnelDurableObject {}; export default { fetch() {} };",
+        generateSecret: () => "deployed_worker_secret_never_leaked_42",
+        fetchImpl: async (input, init) => {
+          const url = String(input);
+          const method = init?.method ?? "GET";
+          const mk = (body: unknown, status = 200) =>
+            new Response(JSON.stringify(body), {
+              status,
+              headers: { "content-type": "application/json" },
+            });
+          if (url.endsWith("/accounts?per_page=50")) {
+            return mk({ success: true, result: [{ id: "acc-route", name: "Route Test" }] });
+          }
+          if (url.endsWith("/accounts/acc-route/workers/scripts/dsh-magpie-tunnel/settings")) {
+            return mk({ success: false }, 404);
+          }
+          if (method === "PUT" && url.endsWith("/accounts/acc-route/workers/scripts/dsh-magpie-tunnel")) {
+            return mk({ success: true, result: { id: "dsh-magpie-tunnel" } });
+          }
+          if (method === "GET" && url.endsWith("/accounts/acc-route/workers/subdomain")) {
+            return mk({ success: true, result: { subdomain: "route-test" } });
+          }
+          if (method === "POST" && url.endsWith("/accounts/acc-route/workers/scripts/dsh-magpie-tunnel/subdomain")) {
+            return mk({ success: true, result: { enabled: true } });
+          }
+          if (url === "https://dsh-magpie-tunnel.route-test.workers.dev/_dmt/health") {
+            return mk({ ok: true, protocol: 1, connected: false, activeStreams: 0 });
+          }
+          return mk({ success: false }, 404);
+        },
+      },
       wizardOptions: {
         systemCertPath: path.join(tmpDir, "no-system-cert.pem"),
         execCommand: async (_bin, args) => {
@@ -165,6 +197,8 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
       "/magpie-key/reveal",
       "/cloudflare/login/start",
       "/cloudflare/provision",
+      "/worker/inspect",
+      "/worker/deploy",
       "/verify-public",
     ]) {
       const res = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel${ep}`, {
@@ -228,6 +262,29 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
     expect(provJson.config.hostname).toBe("magpie.newuser.dev");
     expect(provJson.config.tunnelId).toBe("aaaa1111-bbbb-2222-cccc-333333333333");
     expect(provJson.snapshot.publicUrl).toBe("https://magpie.newuser.dev");
+
+    // 4. One-click zero-binary Worker deploy switches engine to worker-ws and masks workerSecret
+    const deployRes = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel/worker/deploy`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ apiToken: "one-shot-cf-token-xyz" }),
+    });
+    expect(deployRes.status).toBe(200);
+    const deployJson = (await deployRes.json()) as {
+      ok: boolean;
+      workerDeploy: { ok: boolean; workerUrl: string; routeKind: string; healthVerified: boolean };
+      config: { engine: string; workerUrl: string; hostname: string; workerSecret: string };
+      snapshot: { engineId: string; hasWorkerSecret: boolean; publicUrl: string };
+    };
+    expect(deployJson.ok).toBe(true);
+    expect(deployJson.workerDeploy.routeKind).toBe("workers-dev");
+    expect(deployJson.workerDeploy.healthVerified).toBe(true);
+    expect(deployJson.config.engine).toBe("worker-ws");
+    expect(deployJson.config.workerUrl).toBe("https://dsh-magpie-tunnel.route-test.workers.dev");
+    expect(deployJson.config.workerSecret).toBe("");
+    expect(deployJson.snapshot.engineId).toBe("worker-ws");
+    expect(deployJson.snapshot.hasWorkerSecret).toBe(true);
+    expect(deployJson.snapshot.publicUrl).toBe("https://dsh-magpie-tunnel.route-test.workers.dev");
   });
 
   it("allows authenticated GUI cookie to save config, mask secrets, start, and stop", async () => {
@@ -240,6 +297,7 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
+        engine: "cloudflared",
         tunnelMode: "named",
         tunnelId: "t-1",
         credentialsFile: credsFile,

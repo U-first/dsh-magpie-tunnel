@@ -13,6 +13,7 @@ describe("sensitive credential redaction and log buffer", () => {
       "TUNNEL_TOKEN=eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJhYmNkZWZnaGlqa2xtbm9wIiwicyI6InNlY3JldCJ9",
       "raw=eyJhIjoiOTk5OTk5OTk5OSIsInQiOiJ0dW5uZWxfaWRfMTIzNDU2Nzg5MCIsInMiOiJzZWNyZXRfdmFsdWUifQ==",
       "x-api-key: mySecretApiKey123",
+      "Sec-WebSocket-Protocol: dmt.v1, dmt.auth.mySuperWorkerSecret_42",
     ].join(" | ");
 
     const redacted = redactSensitive(sample);
@@ -23,23 +24,28 @@ describe("sensitive credential redaction and log buffer", () => {
     expect(redacted).not.toContain("eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJhYmNkZWZnaGlqa2xtbm9wIiwicyI6InNlY3JldCJ9");
     expect(redacted).not.toContain("eyJhIjoiOTk5OTk5OTk5OSIsInQiOiJ0dW5uZWxfaWRfMTIzNDU2Nzg5MCIsInMiOiJzZWNyZXRfdmFsdWUifQ==");
     expect(redacted).not.toContain("mySecretApiKey123");
+    expect(redacted).not.toContain("mySuperWorkerSecret_42");
 
     expect(redacted).toContain("Bearer [REDACTED]");
     expect(redacted).toContain("sk-magpie-key-[REDACTED]");
     expect(redacted).toContain('"TunnelSecret":"[REDACTED]"');
     expect(redacted).toContain("--token [REDACTED]");
     expect(redacted).toContain("TUNNEL_TOKEN=[REDACTED]");
+    expect(redacted).toContain("dmt.auth.[REDACTED]");
   });
 
-  it("masks tunnelToken when cloning config for display", () => {
+  it("masks tunnelToken and workerSecret when cloning config for display", () => {
     const cfg = {
       ...DEFAULT_CONFIG,
       tunnelMode: "token" as const,
       tunnelToken: "eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJ0ZXN0IiwicyI6InNlY3JldCJ9",
+      workerSecret: "top-secret-worker-auth-key",
     };
     const display = cloneConfigForDisplay(cfg);
     expect(display.tunnelToken).toBe("");
+    expect(display.workerSecret).toBe("");
     expect(cfg.tunnelToken).not.toBe("");
+    expect(cfg.workerSecret).not.toBe("");
   });
 
   it("caps log buffer capacity, strips ANSI codes, and redacts lines automatically", () => {

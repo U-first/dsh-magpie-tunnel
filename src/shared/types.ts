@@ -14,7 +14,7 @@ export type TunnelPhase =
 
 export type TunnelMode = "named" | "token";
 
-export type TunnelEngineId = "cloudflared" | "libcfd";
+export type TunnelEngineId = "worker-ws" | "cloudflared";
 
 export type TunnelProtocol = "http2" | "quic" | "auto";
 
@@ -33,10 +33,10 @@ export interface TunnelConfig {
   autoInstallBinary: boolean;
   /** Optional explicit executable path (used when strategy is 'system' or overrides 'auto'). */
   customBinaryPath: string;
-  /** Optional path to Phase 3 libcfd sidecar executable. */
-  libcfdBinaryPath: string;
-  /** Optional GitHub Releases API URL for managed Phase 3 libcfd sidecar downloads. */
-  libcfdReleaseUrl: string;
+  /** Cloudflare Worker base URL for the zero-binary `worker-ws` engine (defaults to https://<hostname>). */
+  workerUrl: string;
+  /** Shared bearer secret authenticating the local `worker-ws` connector to `/_dmt/connect` (masked in GET APIs). */
+  workerSecret: string;
   /** Cloudflare Dashboard remote-managed tunnel token (passed via TUNNEL_TOKEN env, never CLI args). */
   tunnelToken: string;
   /** Optional local Magpie gateway API key for end-to-end verification and cross-device endpoint copy card (masked in GET APIs). */
@@ -72,6 +72,8 @@ export type TunnelConfigPatch = Partial<TunnelConfig> & {
   clearTunnelToken?: boolean;
   /** Explicitly clears a previously persisted magpieApiKey when true. */
   clearMagpieApiKey?: boolean;
+  /** Explicitly clears a previously persisted workerSecret when true. */
+  clearWorkerSecret?: boolean;
 };
 
 export type PreflightCheckId =
@@ -97,7 +99,7 @@ export interface PreflightReport {
   checks: PreflightCheckResult[];
 }
 
-export type BinarySource = "managed" | "system" | "custom" | "missing";
+export type BinarySource = "builtin" | "managed" | "system" | "custom" | "missing";
 
 export interface BinaryInfo {
   engine: TunnelEngineId;
@@ -154,6 +156,84 @@ export interface DomainProvisionResult {
   error?: string;
 }
 
+export interface CloudflareAccountSummary {
+  id: string;
+  name: string;
+}
+
+export interface CloudflareZoneSummary {
+  id: string;
+  name: string;
+  status: string;
+}
+
+export interface WorkerInspectRequest {
+  /** One-shot Cloudflare API Token (used in-memory only; never persisted). */
+  apiToken: string;
+  /** Optional explicit Account ID when the token spans multiple accounts. */
+  accountId?: string;
+}
+
+export interface WorkerDomainConflict {
+  hostname: string;
+  zoneName: string;
+  suggestedHostname: string;
+  dnsManageUrl: string;
+}
+
+export interface WorkerInspectResult {
+  ok: boolean;
+  accounts: CloudflareAccountSummary[];
+  selectedAccountId: string | null;
+  workersSubdomain: string | null;
+  zones: CloudflareZoneSummary[];
+  /** Existing Workers Custom Domains already bound to this script (safe to reuse immediately). */
+  existingWorkerDomains?: string[];
+  /** Conflict-free recommended custom hostnames derived from active zones and DNS records. */
+  recommendedHostnames?: string[];
+  error?: string;
+}
+
+export interface WorkerDeployRequest {
+  /** One-shot Cloudflare API Token (used in-memory only; never persisted). */
+  apiToken: string;
+  /** Optional Account ID (auto-detected when token accesses a single account). */
+  accountId?: string;
+  /** Cloudflare Worker script name (default: "dsh-magpie-tunnel"). */
+  scriptName?: string;
+  /** Optional custom Cloudflare-hosted hostname; leave blank to use free *.workers.dev. */
+  hostname?: string;
+  /** Generate a brand-new TUNNEL_SECRET even if one is already saved locally. */
+  rotateSecret?: boolean;
+}
+
+export interface WorkerDeployStep {
+  id: "auth" | "upload" | "route" | "health" | "config";
+  ok: boolean;
+  /** Optional refined UI status (e.g. "pending" while new domain TLS finishes propagating). */
+  status?: "ok" | "pending" | "error";
+  message: string;
+}
+
+export interface WorkerDeployResult {
+  ok: boolean;
+  accountId?: string;
+  scriptName?: string;
+  workerUrl?: string;
+  hostname?: string;
+  routeKind?: "custom-domain" | "workers-dev";
+  secretRotated?: boolean;
+  healthVerified?: boolean;
+  /** Set when an already-running tunnel was hot-reconnected to the newly deployed Worker. */
+  reconnected?: boolean;
+  /** Direct Cloudflare Dashboard URL when a brand-new account must claim a workers.dev subdomain once. */
+  subdomainSetupUrl?: string;
+  /** Structured recovery info when Cloudflare returns HTTP 409 [100117] (existing external DNS record). */
+  dnsConflict?: WorkerDomainConflict;
+  steps: WorkerDeployStep[];
+  error?: string;
+}
+
 export interface MagpieKeyDetectResult {
   found: boolean;
   source: string | null;
@@ -194,6 +274,7 @@ export interface TunnelSnapshot {
   uptimeMs: number;
   publicUrl: string | null;
   hasTunnelToken: boolean;
+  hasWorkerSecret: boolean;
   hasMagpieApiKey: boolean;
   magpieApiKeyPreview: string | null;
   cloudflareAuth: CloudflareAuthStatus;
@@ -215,6 +296,8 @@ export interface StateApiResponse {
   config: TunnelConfig;
   cookieGateEnforced: boolean;
   pluginVersion: string;
+  /** Optional RAM-only cache of the latest non-secret Cloudflare account/zone inspection result. */
+  lastWorkerInspect?: WorkerInspectResult | null;
 }
 
 export interface LocalImportResult {
@@ -238,6 +321,8 @@ export interface ActionApiResponse {
   importResult?: LocalImportResult;
   cloudflareAuth?: CloudflareAuthStatus;
   provisionResult?: DomainProvisionResult;
+  workerInspect?: WorkerInspectResult;
+  workerDeploy?: WorkerDeployResult;
   magpieKeyDetect?: MagpieKeyDetectResult;
   publicVerify?: PublicVerifyResult;
   magpieApiKey?: string;

@@ -271,17 +271,31 @@ async function checkConfigAndPort(
   const start = Date.now();
   const completeness = checkConfigCompleteness(config);
   if (!completeness.complete) {
-    const hintByMode: Record<TunnelConfig["tunnelMode"], string> = {
-      token: "Paste your Cloudflare Dashboard Tunnel Token and ensure originUrl is set.",
-      named:
-        "Use the in-plugin Cloudflare Domain Wizard to bind your domain, or click Import ~/.cloudflared Config.",
-    };
+    const hint =
+      config.engine === "worker-ws"
+        ? "Use the built-in 1-Click Edge Worker Deploy Wizard (Zero-Binary) in Settings -> Magpie Tunnel, or switch to the Classic cloudflared engine."
+        : config.tunnelMode === "token"
+          ? "Paste your Cloudflare Dashboard Tunnel Token and ensure originUrl is set."
+          : "Use the in-plugin Cloudflare Domain Wizard to bind your domain, or click Import ~/.cloudflared Config.";
     return {
       check: {
         id: "config_and_port",
         status: "fail",
         message: `Missing required tunnel configuration: ${completeness.missing.join(", ")}`,
-        detail: hintByMode[config.tunnelMode],
+        detail: hint,
+        durationMs: Date.now() - start,
+      },
+    };
+  }
+
+  if (config.engine === "worker-ws") {
+    const endpoint = config.workerUrl.trim() || `https://${config.hostname}`;
+    return {
+      check: {
+        id: "config_and_port",
+        status: "pass",
+        message: "Configuration valid (worker-ws zero-binary engine; no local metrics port needed)",
+        detail: `engine=worker-ws, endpoint=${endpoint}`,
         durationMs: Date.now() - start,
       },
     };

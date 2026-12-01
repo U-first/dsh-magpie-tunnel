@@ -2,6 +2,32 @@
 
 All notable changes to `dsh-magpie-tunnel` are documented in this file.
 
+## [1.0.0] - 2026-12-01
+
+### Added
+- **Zero-Binary `worker-ws` Engine (New Default Engine)**:
+  - Implemented zero-dependency 6-frame binary multiplexing protocol `dmt.v1` (`src/protocol/frames.ts`, `src/protocol/flow-control.ts`, documented in `docs/PROTOCOL.md`) with `64 KiB` streaming chunks, `256 KiB -> 4 MiB` adaptive sliding-window backpressure, RFC 7230 hop-by-hop + `cf-*` header filtering, and edge sensitive-path blocking (`/.env`, `/.git`, `..`, `node_modules` -> `403`).
+  - Implemented embedded Cloudflare Worker + SQLite Hibernatable Durable Object (`src/edge/tunnel-core.ts`, `src/edge/worker.ts`, `14.7 KB` minified ESM embedded into `lib/index.js`) with zero-wake `setWebSocketAutoResponse("dmt:ping", "dmt:pong")`, constant-time `TUNNEL_SECRET` auth, and `GET /_dmt/health`.
+  - Implemented pure Node `>= 22` in-process `WorkerWsTunnelEngine` (`src/host/engines/worker-ws/engine.ts`) with native SSE chunk passthrough, instant `RESET("client_aborted")` local request destruction on client cancel, heartbeat RTT measurement, exponential-backoff auto-reconnect, and hot-reconnect on re-deploy.
+- **One-Click Cloudflare REST API v4 Worker Deployer & Proxy/DNS Resilience**:
+  - Added `CloudflareWorkerDeployer` (`src/host/worker-deployer.ts`) supporting account/zone discovery, existing Worker domain reuse, occupied DNS record inspection & HTTP 409 `[100117]` conflict recovery, automatic `[10063]` `workers.dev` subdomain provisioning, idempotent SQLite DO migrations on Cloudflare's Free tier, Custom Domain binding OR free `*.workers.dev` activation, and multi-transport retry (`fetch` → fresh `Connection: close` HTTPS via system proxy / direct socket).
+  - Added DoH (`1.1.1.1`) resolver, system proxy auto-detector, direct-IP SNI health prober, and direct-IP WebSocket fallback (`src/host/net/`) so newly bound custom domains connect immediately even under Clash/TUN Fake-IP negative DNS caching.
+  - Added cookie-guarded `POST /dsh-magpie-tunnel/worker/inspect` and `POST /dsh-magpie-tunnel/worker/deploy` routes (`src/host/routes.ts`) plus RAM-only `lastWorkerInspect` state retention.
+- **Guided Onboarding UI & Zero-Dependency QR Code**:
+  - Redesigned setup UI with a 4-step visual stepper, disabled **Start Tunnel** button with missing-step hover tooltip until configured, default-collapsed Advanced Settings drawer, quick-pick conflict-free domain chips, session wizard draft persistence (`src/client/wizard-draft.ts`, API token strictly RAM-only), zero-dependency SVG QR generator (`src/client/qr.ts`), and React `PluginErrorBoundary` protection.
+- **Comprehensive Protocol, Unit & End-to-End Verification (21 Files / 93 Tests)**:
+  - Added protocol suites (`test/protocol/frames.test.ts`, `test/protocol/flow-control.test.ts`), unit suites (`worker-deployer`, `net-helpers`, `qr`, `wizard-draft`, `i18n-guided`, `mobile-connect-card`), and full Node E2E integration tests (`test/integration/worker-ws-e2e.test.ts`).
+
+### Changed
+- **Default Engine Switched to `worker-ws`**:
+  - Brand-new installations default to the zero-binary `worker-ws` engine (zero 53 MB binary download on load).
+  - Existing `v0.1`–`v0.3` configs with `cloudflared` credentials/tokens are automatically preserved on `engine: "cloudflared"` via `ConfigStore` migration.
+- **Modular Codebase Decomposition**:
+  - Removed the unimplemented `libcfd` placeholder engine (`src/host/engines/libcfd/engine.ts`), auto-migrating any persisted `engine: "libcfd"` config to `"cloudflared"`.
+  - Extracted `BinaryProvisioner` (`src/host/binary-provisioner.ts`) from `TunnelManager`, and split `ConfigPanel.ts` into focused cards (`StatusOverviewCard.ts`, `AdvancedConfigCard.ts`, `EngineBinaryCard.ts`, `WorkerDeploySteps.ts`).
+- **Documentation Refresh**:
+  - Updated `README.md`, `README.en.md`, `DESIGN.md`, and `docs/PROTOCOL.md` for `v1.0.0`.
+
 ## [0.3.3] - 2026-11-30
 
 ### Changed

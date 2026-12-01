@@ -1,7 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { API_PREFIX, PLUGIN_VERSION } from "../shared/defaults.js";
 import { cloneConfigForDisplay } from "../shared/redact.js";
-import type { DomainProvisionRequest, StateApiResponse } from "../shared/types.js";
+import type {
+  DomainProvisionRequest,
+  StateApiResponse,
+  WorkerDeployRequest,
+  WorkerInspectRequest,
+} from "../shared/types.js";
 import type { TunnelManager } from "./tunnel-manager.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -193,6 +198,7 @@ export function registerTunnelRoutes(
         config: cloneConfigForDisplay(config),
         cookieGateEnforced: isCookieGateEnforced(),
         pluginVersion: PLUGIN_VERSION,
+        lastWorkerInspect: manager.getLastWorkerInspect(),
       };
       sendJson(res, 200, payload);
     }),
@@ -297,6 +303,58 @@ export function registerTunnelRoutes(
         ok: result.ok,
         error: result.error,
         provisionResult: result.provisionResult,
+        config: cloneConfigForDisplay(result.config),
+        snapshot: result.snapshot,
+      });
+    }),
+  );
+
+  disposers.push(
+    addRoute("/worker/inspect", async (req, res) => {
+      if (!requirePostAuth(req, res)) return;
+      const body = await readJsonBody(req);
+      if (!body.ok) {
+        sendJson(res, 400, { ok: false, error: body.error });
+        return;
+      }
+      const raw = (body.value && typeof body.value === "object"
+        ? body.value
+        : {}) as Partial<WorkerInspectRequest>;
+      const result = await manager.inspectCloudflareWorker({
+        apiToken: typeof raw.apiToken === "string" ? raw.apiToken : "",
+        accountId: typeof raw.accountId === "string" ? raw.accountId : undefined,
+      });
+      sendJson(res, result.ok ? 200 : 400, {
+        ok: result.ok,
+        error: result.error,
+        workerInspect: result.workerInspect,
+        snapshot: result.snapshot,
+      });
+    }),
+  );
+
+  disposers.push(
+    addRoute("/worker/deploy", async (req, res) => {
+      if (!requirePostAuth(req, res)) return;
+      const body = await readJsonBody(req);
+      if (!body.ok) {
+        sendJson(res, 400, { ok: false, error: body.error });
+        return;
+      }
+      const raw = (body.value && typeof body.value === "object"
+        ? body.value
+        : {}) as Partial<WorkerDeployRequest>;
+      const result = await manager.deployCloudflareWorker({
+        apiToken: typeof raw.apiToken === "string" ? raw.apiToken : "",
+        accountId: typeof raw.accountId === "string" ? raw.accountId : undefined,
+        scriptName: typeof raw.scriptName === "string" ? raw.scriptName : undefined,
+        hostname: typeof raw.hostname === "string" ? raw.hostname : undefined,
+        rotateSecret: typeof raw.rotateSecret === "boolean" ? raw.rotateSecret : false,
+      });
+      sendJson(res, result.ok ? 200 : 400, {
+        ok: result.ok,
+        error: result.error,
+        workerDeploy: result.workerDeploy,
         config: cloneConfigForDisplay(result.config),
         snapshot: result.snapshot,
       });

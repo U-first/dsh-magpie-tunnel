@@ -29,6 +29,73 @@ interface ClientContextLike {
 
 export const inject = ["slots"];
 
+interface ErrorBoundaryProps {
+  children?: React.ReactNode;
+  compact?: boolean;
+}
+
+interface ErrorBoundaryState {
+  errorMessage: string | null;
+}
+
+class PluginErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  constructor(props: ErrorBoundaryProps) {
+    super(props);
+    this.state = { errorMessage: null };
+  }
+
+  static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
+    const message = error instanceof Error ? error.message : String(error);
+    return { errorMessage: message || "Unexpected UI render error" };
+  }
+
+  componentDidCatch(error: unknown): void {
+    try {
+      console.error(`[${PACKAGE_ID}] Client UI render error:`, error);
+    } catch {
+      // Ignore console errors.
+    }
+  }
+
+  render(): React.ReactNode {
+    if (!this.state.errorMessage) {
+      return this.props.children ?? null;
+    }
+
+    if (this.props.compact) {
+      return null;
+    }
+
+    return React.createElement(
+      "div",
+      { className: "dmt-root" },
+      React.createElement(
+        "div",
+        { className: "dmt-alert dmt-alert-error" },
+        React.createElement(
+          "strong",
+          null,
+          "Magpie Tunnel UI render error: ",
+        ),
+        this.state.errorMessage,
+        React.createElement(
+          "div",
+          { className: "dmt-row", style: { marginTop: "8px" } },
+          React.createElement(
+            "button",
+            {
+              type: "button",
+              className: "dmt-btn",
+              onClick: () => this.setState({ errorMessage: null }),
+            },
+            "Retry",
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 function useLiveLocale(ctx: ClientContextLike): LocaleKey {
   const [locale, setLocale] = React.useState<LocaleKey>(() => detectLocale(ctx));
 
@@ -71,12 +138,20 @@ export function apply(ctx: ClientContextLike): void {
 
     const SidebarSlotEntry: React.FC = () => {
       const locale = useLiveLocale(ctx);
-      return React.createElement(SidebarToggle, { copy: getCopy(locale) });
+      return React.createElement(
+        PluginErrorBoundary,
+        { compact: true },
+        React.createElement(SidebarToggle, { copy: getCopy(locale) }),
+      );
     };
 
     const PanelSlotEntry: React.FC = () => {
       const locale = useLiveLocale(ctx);
-      return React.createElement(ConfigPanel, { copy: getCopy(locale) });
+      return React.createElement(
+        PluginErrorBoundary,
+        null,
+        React.createElement(ConfigPanel, { copy: getCopy(locale) }),
+      );
     };
 
     const NavIconEntry: React.FC<{ size?: number }> = (props) =>

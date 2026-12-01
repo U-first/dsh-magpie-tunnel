@@ -305,19 +305,27 @@ export class CloudflaredSidecarEngine implements TunnelEngine {
 
   async stop(handle: EngineRunningHandle): Promise<void> {
     handle.stopping = true;
-    await terminateProcessTree(handle.child);
+    if (handle.child) {
+      await terminateProcessTree(handle.child);
+    }
     if (handle.runtimeConfigPath) {
       await this.cleanupRuntimeConfig(handle.runtimeConfigPath);
     }
   }
 
   async probeHealth(handle: EngineRunningHandle, timeoutMs = 2_500): Promise<EngineHealthResult> {
+    if (!handle.child) {
+      return { ok: false, latencyMs: 0, detail: "Missing cloudflared child process handle" };
+    }
     if (handle.child.exitCode !== null || handle.child.signalCode !== null) {
       return {
         ok: false,
         latencyMs: 0,
         detail: `Process exited (code=${handle.child.exitCode})`,
       };
+    }
+    if (handle.metricsPort === null) {
+      return { ok: false, latencyMs: 0, detail: "Missing cloudflared metrics port" };
     }
     return fetchReady(this.fetchImpl, handle.metricsPort, timeoutMs);
   }

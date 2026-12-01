@@ -2,7 +2,7 @@ import React from "react";
 import { isActivePhase, isTransitioningPhase } from "../../shared/state-machine.js";
 import type { TunnelSnapshot } from "../../shared/types.js";
 import { tunnelApi } from "../api.js";
-import type { CopyDict } from "../i18n.js";
+import { describeMissingSetup, type CopyDict } from "../i18n.js";
 import { TunnelIcon } from "../icons.js";
 
 export interface SidebarToggleProps {
@@ -41,9 +41,11 @@ export function SidebarToggle(props: SidebarToggleProps) {
 
   const active = isActivePhase(phase);
   const transitioning = busy || isTransitioningPhase(phase);
+  const missingTip = !active ? describeMissingSetup(snapshot, copy) : null;
+  const blockedByConfig = Boolean(missingTip);
 
   const onToggle = async () => {
-    if (transitioning) return;
+    if (transitioning || blockedByConfig) return;
     setBusy(true);
     try {
       const res = active ? await tunnelApi.stop() : await tunnelApi.start();
@@ -74,26 +76,36 @@ export function SidebarToggle(props: SidebarToggleProps) {
     ? `${copy.phaseLabels.installing}${installPct}`
     : copy.phaseLabels[phase];
 
-  const tooltip = snapshot?.lastError
-    ? `${copy.sidebarLabel}: ${snapshot.lastError}`
-    : snapshot?.publicUrl
-      ? `${copy.sidebarLabel} (${phaseLabel}) — ${snapshot.publicUrl}`
-      : `${copy.sidebarLabel} (${phaseLabel})`;
+  const tooltip = missingTip
+    ? missingTip
+    : snapshot?.lastError
+      ? `${copy.sidebarLabel}: ${snapshot.lastError}`
+      : snapshot?.publicUrl
+        ? `${copy.sidebarLabel} (${phaseLabel}) — ${snapshot.publicUrl}`
+        : `${copy.sidebarLabel} (${phaseLabel})`;
 
   return React.createElement(
-    "button",
+    "span",
     {
-      type: "button",
-      className: "dmt-sidebar-btn",
-      disabled: transitioning,
+      className: "dmt-sidebar-wrap",
       title: tooltip,
-      onClick: () => {
-        void onToggle();
-      },
     },
-    React.createElement("span", { className: "dmt-dot", "data-phase": visualPhase }),
-    React.createElement(TunnelIcon, { size: 15 }),
-    React.createElement("span", null, copy.sidebarLabel),
-    React.createElement("span", { className: "dmt-sidebar-phase" }, phaseLabel),
+    React.createElement(
+      "button",
+      {
+        type: "button",
+        className: "dmt-sidebar-btn",
+        disabled: transitioning || blockedByConfig,
+        "data-busy": transitioning ? "true" : "false",
+        title: tooltip,
+        onClick: () => {
+          void onToggle();
+        },
+      },
+      React.createElement("span", { className: "dmt-dot", "data-phase": visualPhase }),
+      React.createElement(TunnelIcon, { size: 15 }),
+      React.createElement("span", null, copy.sidebarLabel),
+      React.createElement("span", { className: "dmt-sidebar-phase" }, phaseLabel),
+    ),
   );
 }

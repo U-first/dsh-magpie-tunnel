@@ -7,6 +7,7 @@ export interface MagpieKeyCardProps {
   busyAction: string | null;
   copy: CopyDict;
   asStep?: boolean;
+  stepState?: "idle" | "active" | "done";
   stepTitle?: string;
   onSaveKey: (apiKey: string) => Promise<boolean>;
   onDetectKey: () => void;
@@ -20,6 +21,7 @@ export function MagpieKeyCard(props: MagpieKeyCardProps) {
     busyAction,
     copy,
     asStep = false,
+    stepState = "idle",
     stepTitle,
     onSaveKey,
     onDetectKey,
@@ -39,7 +41,7 @@ export function MagpieKeyCard(props: MagpieKeyCardProps) {
 
   const statusBadge = React.createElement(
     "span",
-    { className: "dmt-badge" },
+    { className: `dmt-badge ${hasMagpieApiKey ? "dmt-badge-ok" : ""}` },
     React.createElement("span", {
       className: "dmt-dot",
       "data-phase": hasMagpieApiKey ? "running" : "stopped",
@@ -69,22 +71,12 @@ export function MagpieKeyCard(props: MagpieKeyCardProps) {
 
   return React.createElement(
     asStep ? "div" : "section",
-    { className: asStep ? "dmt-step-box" : "dmt-card" },
+    {
+      className: asStep ? "dmt-step-box" : "dmt-card",
+      ...(asStep ? { "data-state": hasMagpieApiKey ? "done" : stepState } : {}),
+    },
     headerNode,
-    React.createElement("div", { className: "dmt-alert" }, copy.magpieKeyIntro),
-    React.createElement(
-      "label",
-      { className: "dmt-field" },
-      React.createElement("span", { className: "dmt-label" }, copy.magpieKeyLabel),
-      React.createElement("input", {
-        className: "dmt-input",
-        type: "password",
-        autoComplete: "off",
-        placeholder: hasMagpieApiKey ? copy.magpieKeySavedHint : copy.magpieKeyPlaceholder,
-        value: keyInput,
-        onChange: (e: React.ChangeEvent<HTMLInputElement>) => setKeyInput(e.target.value),
-      }),
-    ),
+    React.createElement("div", { className: "dmt-helper" }, copy.magpieKeyIntro),
     React.createElement(
       "div",
       { className: "dmt-row" },
@@ -92,19 +84,7 @@ export function MagpieKeyCard(props: MagpieKeyCardProps) {
         "button",
         {
           type: "button",
-          className: "dmt-btn dmt-btn-primary",
-          disabled: busyAction !== null || !keyInput.trim(),
-          onClick: () => {
-            void handleSave();
-          },
-        },
-        busyAction === "magpie-key-save" ? copy.savingBtn : copy.magpieKeySaveBtn,
-      ),
-      React.createElement(
-        "button",
-        {
-          type: "button",
-          className: "dmt-btn",
+          className: hasMagpieApiKey ? "dmt-btn" : "dmt-btn dmt-btn-primary",
           disabled: busyAction !== null,
           onClick: onDetectKey,
         },
@@ -122,6 +102,31 @@ export function MagpieKeyCard(props: MagpieKeyCardProps) {
             copy.magpieKeyClearBtn,
           )
         : null,
+    ),
+    React.createElement(
+      "div",
+      { className: "dmt-row" },
+      React.createElement("input", {
+        className: "dmt-input",
+        style: { flex: "1 1 220px" },
+        type: "password",
+        autoComplete: "off",
+        placeholder: hasMagpieApiKey ? copy.magpieKeySavedHint : copy.magpieKeyPlaceholder,
+        value: keyInput,
+        onChange: (e: React.ChangeEvent<HTMLInputElement>) => setKeyInput(e.target.value),
+      }),
+      React.createElement(
+        "button",
+        {
+          type: "button",
+          className: "dmt-btn",
+          disabled: busyAction !== null || !keyInput.trim(),
+          onClick: () => {
+            void handleSave();
+          },
+        },
+        busyAction === "magpie-key-save" ? copy.savingBtn : copy.magpieKeySaveBtn,
+      ),
     ),
   );
 }
