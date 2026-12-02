@@ -333,14 +333,20 @@ export class TunnelManager {
         const metricsPort = report.selectedMetricsPort ?? cfg.metricsPort;
         this.transition("starting");
 
+        const handleHolder: { current: Awaited<ReturnType<typeof engine.start>> | null } = {
+          current: null,
+        };
         const runningHandle = await engine.start({
           config: cfg,
           metricsPort,
           onLog: (level, line) => this.logs.push(level, "engine", line),
           onUnexpectedExit: (code, signal, detail) => {
-            this.handleUnexpectedExit(runningHandle, code, signal, detail);
+            if (handleHolder.current) {
+              this.handleUnexpectedExit(handleHolder.current, code, signal, detail);
+            }
           },
         });
+        handleHolder.current = runningHandle;
 
         this.handle = runningHandle;
         this.startedAt = Date.now();
@@ -553,14 +559,20 @@ export class TunnelManager {
               this.handle = null;
               try {
                 const nextEngine = this.getEngine(cfg.engine);
+                const nextHandleHolder: { current: Awaited<ReturnType<typeof nextEngine.start>> | null } = {
+                  current: null,
+                };
                 const nextHandle = await nextEngine.start({
                   config: cfg,
                   metricsPort: cfg.metricsPort,
                   onLog: (level, line) => this.logs.push(level, "engine", line),
                   onUnexpectedExit: (code, signal, detail) => {
-                    this.handleUnexpectedExit(nextHandle, code, signal, detail);
+                    if (nextHandleHolder.current) {
+                      this.handleUnexpectedExit(nextHandleHolder.current, code, signal, detail);
+                    }
                   },
                 });
+                nextHandleHolder.current = nextHandle;
                 this.handle = nextHandle;
                 this.startedAt = Date.now();
                 this.lastHealthAt = this.startedAt;

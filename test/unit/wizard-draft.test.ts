@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearWizardApiToken,
   clearWizardDraft,
   readWizardDraft,
   resetWizardMemoryForTest,
+  subscribeWizardDraft,
   updateWizardDraft,
 } from "../../src/client/wizard-draft.js";
 import type { WorkerInspectResult } from "../../src/shared/types.js";
@@ -112,5 +113,28 @@ describe("wizard-draft client session persistence", () => {
     expect(afterPurge.accountId).toBe("");
     expect(afterPurge.inspectResult).toBeNull();
     expect(storage.getItem("dsh-magpie-tunnel:wizard-progress:v1")).toBeNull();
+  });
+
+  it("broadcasts updates to multiple subscribers and clears listeners on resetWizardMemoryForTest", () => {
+    const subA = vi.fn();
+    const subB = vi.fn();
+    const unsubA = subscribeWizardDraft(subA);
+    subscribeWizardDraft(subB);
+
+    updateWizardDraft({ hostname: "sync.example.com", accountId: "acc-sync" });
+    expect(subA).toHaveBeenCalledTimes(1);
+    expect(subB).toHaveBeenCalledTimes(1);
+    expect(subA.mock.calls[0]?.[0]?.hostname).toBe("sync.example.com");
+    expect(subB.mock.calls[0]?.[0]?.hostname).toBe("sync.example.com");
+
+    unsubA();
+    updateWizardDraft({ hostname: "sync2.example.com" });
+    expect(subA).toHaveBeenCalledTimes(1);
+    expect(subB).toHaveBeenCalledTimes(2);
+    expect(subB.mock.calls[1]?.[0]?.hostname).toBe("sync2.example.com");
+
+    resetWizardMemoryForTest();
+    updateWizardDraft({ hostname: "after-reset.example.com" });
+    expect(subB).toHaveBeenCalledTimes(2);
   });
 });

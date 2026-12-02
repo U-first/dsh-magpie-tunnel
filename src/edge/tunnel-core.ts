@@ -26,6 +26,8 @@ export interface EdgeTunnelRelayOptions {
   maxConcurrentStreams?: number;
   /** Initial per-stream flow-control window in bytes. */
   initialWindowBytes?: number;
+  /** Global pending response body memory budget across all streams (default: 96 MiB). */
+  maxTotalPendingBytes?: number;
 }
 
 interface ActiveEdgeStream {
@@ -45,6 +47,7 @@ interface ActiveEdgeStream {
 
 const DEFAULT_HEAD_TIMEOUT_MS = 300_000;
 const DEFAULT_MAX_CONCURRENT_STREAMS = 256;
+const DEFAULT_MAX_TOTAL_PENDING_BYTES = 96 * 1024 * 1024;
 
 function jsonErrorResponse(status: number, error: string): Response {
   return new Response(JSON.stringify({ error }), {
@@ -68,15 +71,18 @@ export class EdgeTunnelRelay {
   private readonly headTimeoutMs: number;
   private readonly maxConcurrentStreams: number;
   private readonly initialWindowBytes: number;
+  private readonly maxTotalPendingBytes: number;
 
   private controlSocket: EdgeWebSocketLike | null = null;
   private nextStreamId = 1;
+  private totalPendingBytes = 0;
   private readonly streams = new Map<number, ActiveEdgeStream>();
 
   constructor(options: EdgeTunnelRelayOptions = {}) {
     this.headTimeoutMs = options.headTimeoutMs ?? DEFAULT_HEAD_TIMEOUT_MS;
     this.maxConcurrentStreams = options.maxConcurrentStreams ?? DEFAULT_MAX_CONCURRENT_STREAMS;
     this.initialWindowBytes = options.initialWindowBytes ?? DEFAULT_INITIAL_WINDOW_BYTES;
+    this.maxTotalPendingBytes = options.maxTotalPendingBytes ?? DEFAULT_MAX_TOTAL_PENDING_BYTES;
   }
 
   get isConnected(): boolean {
@@ -85,6 +91,10 @@ export class EdgeTunnelRelay {
 
   get activeStreamCount(): number {
     return this.streams.size;
+  }
+
+  get pendingBytes(): number {
+    return this.totalPendingBytes;
   }
 
   attachControlSocket(ws: EdgeWebSocketLike): void {
@@ -134,6 +144,14 @@ export class EdgeTunnelRelay {
     if (stream.closed) return;
     stream.closed = true;
     clearTimeout(stream.headTimer);
+    if (stream.pendingChunks.length > 0) {
+      let released = 0;
+      for (const chunk of stream.pendingChunks) {
+        released += chunk.byteLength;
+      }
+      stream.pendingChunks.length = 0;
+      this.totalPendingBytes = Math.max(0, this.totalPendingBytes - released);
+    }
     stream.sendWindow.close("Stream closed");
     stream.abortController.abort();
     this.streams.delete(stream.streamId);
@@ -186,6 +204,7 @@ export class EdgeTunnelRelay {
         return;
       }
       const chunk = stream.pendingChunks.shift()!;
+      this.totalPendingBytes = Math.max(0, this.totalPendingBytes - chunk.byteLength);
       try {
         controller.enqueue(chunk);
       } catch {
@@ -258,14 +277,40 @@ export class EdgeTunnelRelay {
         stream.headResolved = true;
 
         const headers = new Headers();
-        for (const [k, v] of filterForwardedHeaders(frame.payload.headers)) {
-          headers.append(k, v);
+        try {
+          for (const [k, v] of filterForwardedHeaders(frame.payload.headers)) {
+            headers.append(k, v);
+          }
+        } catch (err) {
+          this.sendReset(stream.streamId, "invalid_response_head");
+          this.cleanupStream(stream);
+          stream.resolveHead(
+            jsonErrorResponse(
+              502,
+              `Invalid upstream response head: ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
+          return;
         }
 
         const hasBody = frame.payload.hasBody && !isNullBodyStatus(frame.payload.status);
         if (!hasBody) {
+          let response: Response;
+          try {
+            response = new Response(null, { status: frame.payload.status, headers });
+          } catch (err) {
+            this.sendReset(stream.streamId, "invalid_response_head");
+            this.cleanupStream(stream);
+            stream.resolveHead(
+              jsonErrorResponse(
+                502,
+                `Invalid upstream response head: ${err instanceof Error ? err.message : String(err)}`,
+              ),
+            );
+            return;
+          }
           this.cleanupStream(stream);
-          stream.resolveHead(new Response(null, { status: frame.payload.status, headers }));
+          stream.resolveHead(response);
           return;
         }
 
@@ -285,7 +330,22 @@ export class EdgeTunnelRelay {
           },
         });
 
-        stream.resolveHead(new Response(readable, { status: frame.payload.status, headers }));
+        let response: Response;
+        try {
+          response = new Response(readable, { status: frame.payload.status, headers });
+        } catch (err) {
+          this.sendReset(stream.streamId, "invalid_response_head");
+          this.cleanupStream(stream);
+          stream.resolveHead(
+            jsonErrorResponse(
+              502,
+              `Invalid upstream response head: ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
+          return;
+        }
+
+        stream.resolveHead(response);
         return;
       }
 
@@ -300,6 +360,12 @@ export class EdgeTunnelRelay {
           this.failStream(stream, "Protocol error: receive window exceeded", 502);
           return;
         }
+        if (this.totalPendingBytes + frame.payload.byteLength > this.maxTotalPendingBytes) {
+          this.sendReset(stream.streamId, "global_buffer_exceeded");
+          this.failStream(stream, "Gateway buffer limit exceeded", 503);
+          return;
+        }
+        this.totalPendingBytes += frame.payload.byteLength;
         stream.pendingChunks.push(frame.payload);
         this.flushPendingToController(stream);
         return;
@@ -359,19 +425,15 @@ export class EdgeTunnelRelay {
     request.headers.forEach((value, key) => {
       rawHeaders.push([key, value]);
     });
-    const forwardedHeaders = filterForwardedHeaders(rawHeaders);
+    // Strip client-supplied forwarding headers and rebuild authoritatively so local Magpie
+    // cannot be spoofed into treating an external request as loopback.
+    const forwardedHeaders = filterForwardedHeaders(rawHeaders).filter(
+      ([k]) => k !== "x-forwarded-for" && k !== "x-forwarded-proto",
+    );
 
-    // Ensure local Magpie always identifies proxied requests as external.
-    const clientIp =
-      request.headers.get("cf-connecting-ip") ??
-      request.headers.get("x-forwarded-for") ??
-      "0.0.0.0";
-    if (!forwardedHeaders.some(([k]) => k === "x-forwarded-for")) {
-      forwardedHeaders.push(["x-forwarded-for", clientIp]);
-    }
-    if (!forwardedHeaders.some(([k]) => k === "x-forwarded-proto")) {
-      forwardedHeaders.push(["x-forwarded-proto", url.protocol.replace(":", "") || "https"]);
-    }
+    const clientIp = request.headers.get("cf-connecting-ip") ?? "0.0.0.0";
+    forwardedHeaders.push(["x-forwarded-for", clientIp]);
+    forwardedHeaders.push(["x-forwarded-proto", url.protocol.replace(":", "") || "https"]);
 
     const abortController = new AbortController();
 

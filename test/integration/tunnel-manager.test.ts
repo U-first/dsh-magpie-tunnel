@@ -451,4 +451,61 @@ describe("TunnelManager full lifecycle integration", () => {
 
     await expect(access(mgr.configStore.paths.dataDir)).rejects.toThrow();
   });
+
+  it("does not throw a TDZ ReferenceError if onUnexpectedExit fires synchronously during engine.start()", async () => {
+    let capturedExit: ((code: number | null, signal: NodeJS.Signals | null, detail?: string) => void) | null = null;
+    const fakeEngine: TunnelEngine = {
+      id: "worker-ws",
+      displayName: "Fake Worker WS",
+      async inspectBinary() {
+        return {
+          engine: "worker-ws",
+          resolvedPath: "builtin:worker-ws",
+          source: "builtin",
+          version: "1.0.0",
+          managedPath: "",
+          platformAsset: null,
+        };
+      },
+      async start(ctx) {
+        capturedExit = ctx.onUnexpectedExit;
+        // Trigger onUnexpectedExit synchronously before start() resolves (regression test for P0-3 TDZ).
+        ctx.onUnexpectedExit(1, null, "sync exit before handle assignment");
+        return {
+          engineId: "worker-ws",
+          pid: null,
+          metricsPort: null,
+          stopping: false,
+        };
+      },
+      async stop() {},
+      async probeHealth() {
+        return { ok: true, latencyMs: 1 };
+      },
+    };
+
+    const mgr = new TunnelManager({
+      dataDir: path.join(tmpDataDir, "plugin-data-tdz"),
+      engines: new Map<TunnelEngineId, TunnelEngine>([["worker-ws", fakeEngine]]),
+    });
+    activeManagers.push(mgr);
+
+    await mgr.updateConfig({
+      engine: "worker-ws",
+      originUrl,
+      workerUrl: "https://magpie.example.com",
+      workerSecret: "tdz-test-secret-0123456789",
+    });
+
+    const startRes = await mgr.start();
+    expect(startRes.ok).toBe(true);
+    expect(startRes.snapshot.phase).toBe("running");
+    expect(capturedExit).toBeTypeOf("function");
+
+    // After start() resolves, handleHolder.current is bound and unexpected exit transitions to error.
+    capturedExit!(1, null, "post-start disconnect");
+    const snap = await mgr.getSnapshot();
+    expect(snap.phase).toBe("error");
+    expect(snap.lastError).toContain("post-start disconnect");
+  });
 });

@@ -41,6 +41,12 @@ export class SendWindow {
    */
   async acquire(wantedBytes: number, signal?: AbortSignal): Promise<number> {
     if (wantedBytes <= 0) return 0;
+    if (this.closedError) {
+      throw this.closedError;
+    }
+    if (signal?.aborted) {
+      throw new Error("Stream send aborted");
+    }
 
     while (this.available <= 0) {
       if (this.closedError) {

@@ -130,7 +130,8 @@ export function registerTunnelRoutes(
     const conn = resolveConnectionService(scoped, rootCtx);
     const auth = conn?.browserAuth;
     if (!auth || typeof auth.isAuthenticated !== "function") {
-      return true;
+      // Fail-closed: reject mutating/secret-revealing POST requests when browserAuth is unavailable.
+      return false;
     }
     const secure = webServer.protocol === "https:";
     try {

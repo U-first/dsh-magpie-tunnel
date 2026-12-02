@@ -11,7 +11,13 @@ import {
   WorkerWsTunnelEngine,
 } from "../../src/host/engines/worker-ws/engine.js";
 import { TunnelManager } from "../../src/host/tunnel-manager.js";
-import { AUTH_SUBPROTOCOL_PREFIX, PROTOCOL_SUBPROTOCOL } from "../../src/protocol/index.js";
+import {
+  AUTH_SUBPROTOCOL_PREFIX,
+  decodeFrame,
+  encodeFrame,
+  FrameType,
+  PROTOCOL_SUBPROTOCOL,
+} from "../../src/protocol/index.js";
 
 /**
  * Deterministic in-memory paired WebSocket connecting a real `WorkerWsTunnelEngine`
@@ -371,5 +377,117 @@ describe("worker-ws zero-binary end-to-end tunnel (EdgeTunnelRelay <-> WorkerWsT
     expect(startRes.ok).toBe(false);
     expect(startRes.snapshot.phase).toBe("error");
     expect(relay.isConnected).toBe(false);
+  });
+
+  it("strips spoofed x-forwarded-for/proto headers and enforces maxTotalPendingBytes", async () => {
+    const capturedOpenHeaders: Array<[string, string]> = [];
+    const sentFrames: Uint8Array[] = [];
+    const relay = new EdgeTunnelRelay({ maxTotalPendingBytes: 16 });
+
+    const fakeSocket: EdgeWebSocketLike = {
+      send(data) {
+        if (data instanceof Uint8Array) {
+          sentFrames.push(new Uint8Array(data));
+          const frame = decodeFrame(data);
+          if (frame.type === FrameType.OPEN) {
+            capturedOpenHeaders.push(...frame.payload.headers);
+            // Reply with HEAD + oversized DATA (> 16 bytes) to trigger global_buffer_exceeded
+            relay.handleControlMessage(
+              encodeFrame({
+                type: FrameType.HEAD,
+                streamId: frame.streamId,
+                payload: { status: 200, headers: [["content-type", "application/octet-stream"]], hasBody: true },
+              }),
+            );
+          }
+        }
+      },
+      close() {},
+    };
+
+    relay.attachControlSocket(fakeSocket);
+
+    const res = await relay.handlePublicRequest(
+      new Request("https://magpie.example.com/v1/models", {
+        headers: {
+          "x-forwarded-for": "127.0.0.1",
+          "x-forwarded-proto": "http",
+          "cf-connecting-ip": "203.0.113.9",
+        },
+      }),
+    );
+    expect(res.status).toBe(200);
+
+    // Spoofed headers must be stripped and rebuilt authoritatively
+    expect(capturedOpenHeaders.filter(([k]) => k === "x-forwarded-for")).toEqual([
+      ["x-forwarded-for", "203.0.113.9"],
+    ]);
+    expect(capturedOpenHeaders.filter(([k]) => k === "x-forwarded-proto")).toEqual([
+      ["x-forwarded-proto", "https"],
+    ]);
+
+    // Push a 32-byte DATA frame while nobody is pulling from res.body -> exceeds 16-byte global cap
+    const reader = res.body!.getReader();
+    relay.handleControlMessage(
+      encodeFrame({
+        type: FrameType.DATA,
+        streamId: 1,
+        payload: new Uint8Array(32),
+      }),
+    );
+
+    await expect(reader.read()).rejects.toThrow(/Gateway buffer limit exceeded/);
+    expect(relay.pendingBytes).toBe(0);
+    expect(relay.activeStreamCount).toBe(0);
+    const resetFrame = sentFrames
+      .map((raw) => decodeFrame(raw))
+      .find((f) => f.type === FrameType.RESET);
+    expect(resetFrame).toEqual({
+      type: FrameType.RESET,
+      streamId: 1,
+      reason: "global_buffer_exceeded",
+    });
+  });
+
+  it("returns 502 JSON and sends RESET when HEAD frame fails Response construction", async () => {
+    const sentFrames: Uint8Array[] = [];
+    const relay = new EdgeTunnelRelay();
+
+    const fakeSocket: EdgeWebSocketLike = {
+      send(data) {
+        if (data instanceof Uint8Array) {
+          sentFrames.push(new Uint8Array(data));
+          const frame = decodeFrame(data);
+          if (frame.type === FrameType.OPEN) {
+            relay.handleControlMessage(
+              encodeFrame({
+                type: FrameType.HEAD,
+                streamId: frame.streamId,
+                payload: {
+                  status: 200,
+                  headers: [["invalid header name", "boom"]],
+                  hasBody: false,
+                },
+              }),
+            );
+          }
+        }
+      },
+      close() {},
+    };
+
+    relay.attachControlSocket(fakeSocket);
+    const res = await relay.handlePublicRequest(new Request("https://magpie.example.com/v1/models"));
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error?: string };
+    expect(body.error).toMatch(/Invalid upstream response head/i);
+    const resetFrame = sentFrames
+      .map((raw) => decodeFrame(raw))
+      .find((f) => f.type === FrameType.RESET);
+    expect(resetFrame).toEqual({
+      type: FrameType.RESET,
+      streamId: 1,
+      reason: "invalid_response_head",
+    });
   });
 });

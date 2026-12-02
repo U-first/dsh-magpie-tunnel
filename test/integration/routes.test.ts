@@ -339,4 +339,75 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
     expect(stopJson.ok).toBe(true);
     expect(stopJson.snapshot.phase).toBe("stopped");
   });
+
+  it("fails closed on mutating POST routes when browserAuth is unavailable", async () => {
+    const noAuthRoutes = new Map<
+      string,
+      (req: http.IncomingMessage, res: http.ServerResponse) => void | Promise<void>
+    >();
+    const noAuthScope: CordisScopeLike = {
+      webServer: {
+        protocol: "http:",
+        register(route) {
+          noAuthRoutes.set(route.path, route.handler);
+          return () => noAuthRoutes.delete(route.path);
+        },
+      },
+      get() {
+        return undefined;
+      },
+    };
+    registerTunnelRoutes(noAuthScope, manager);
+
+    const noAuthServer = http.createServer((req, res) => {
+      const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
+      const handler = noAuthRoutes.get(pathname);
+      if (!handler) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      void handler(req, res);
+    });
+    await new Promise<void>((r) => noAuthServer.listen(0, "127.0.0.1", () => r()));
+    const addr = noAuthServer.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const stateRes = await fetch(`${baseUrl}/dsh-magpie-tunnel/state`);
+      expect(stateRes.status).toBe(200);
+      const stateJson = (await stateRes.json()) as { cookieGateEnforced: boolean };
+      expect(stateJson.cookieGateEnforced).toBe(false);
+
+      const mutatingEndpoints = [
+        "/config",
+        "/start",
+        "/stop",
+        "/preflight",
+        "/verify-public",
+        "/cloudflare/login/start",
+        "/cloudflare/login/cancel",
+        "/cloudflare/logout",
+        "/cloudflare/provision",
+        "/worker/inspect",
+        "/worker/deploy",
+        "/magpie-key/detect",
+        "/magpie-key/reveal",
+        "/import-local",
+        "/binary/install",
+        "/binary/cancel",
+        "/purge",
+      ];
+      for (const ep of mutatingEndpoints) {
+        const res = await fetch(`${baseUrl}/dsh-magpie-tunnel${ep}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        expect(res.status, `POST ${ep} must fail closed with 401`).toBe(401);
+      }
+    } finally {
+      await new Promise<void>((r) => noAuthServer.close(() => r()));
+    }
+  });
 });

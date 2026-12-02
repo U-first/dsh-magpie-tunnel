@@ -170,6 +170,7 @@ export class TunnelDurableObject {
       this.relay.attachControlSocket(serverSocket);
 
       const headers = new Headers();
+      headers.set("x-dmt-protocol", String(PROTOCOL_VERSION));
       if (selectedSubprotocol) {
         headers.set("sec-websocket-protocol", selectedSubprotocol);
       }

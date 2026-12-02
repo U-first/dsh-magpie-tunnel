@@ -11,7 +11,7 @@
    - Built solely on Node.js `>= 22` standard APIs (`http`, `crypto`, `fs/promises`, native WHATWG `WebSocket`, `fetch`) and Cloudflare Workers Web Standards.
    - Eliminates supply-chain bloat and pnpm `pendingBuilds` approval friction during DSH plugin installation.
 2. **Dual-Engine Pluggable Data Plane (`TunnelEngine`)**:
-   - **Default Engine (`worker-ws`, v1.0)**: Pure TypeScript/Node 22 in-process WebSocket multiplexer paired with an embedded **14.7 KB** Cloudflare Worker + SQLite Hibernatable Durable Object (`dmt.v1` 6-frame binary protocol). Zero 53 MB external binary, works on Cloudflare's Free tier with either a Custom Domain or free `*.workers.dev`.
+   - **Default Engine (`worker-ws`, v1.0)**: Pure TypeScript/Node 22 in-process WebSocket multiplexer paired with an embedded **≈16 KiB** Cloudflare Worker + SQLite Hibernatable Durable Object (`dmt.v1` 6-frame binary protocol). Zero 53 MB external binary, works on Cloudflare's Free tier with either a Custom Domain or free `*.workers.dev`.
    - **Classic Engine (`cloudflared`, optional)**: Process-isolated official `cloudflared` sidecar with on-demand SHA-256 managed binary provisioning (`~/.dsh/magpie-tunnel/bin/`), isolated OAuth (`~/.dsh/magpie-tunnel/auth/`), Named/Token tunnel support, and `~/.cloudflared/config.yml` import.
 3. **Single Source of Truth Protocol Layer**:
    - `src/protocol/` is compiled into both `lib/edge-worker.js` (browser/Workers target) and `lib/index.js` (Node 22 target), guaranteeing zero wire-format drift between client and edge.
@@ -103,7 +103,7 @@ dsh-magpie-tunnel/
 
 ## 3. Build Pipeline (`scripts/build.mjs`)
 
-1. **`lib/edge-worker.js`** (~14.7 KB minified ESM): Bundles `src/edge/worker.ts` + `src/protocol/*` for Cloudflare Workers.
+1. **`lib/edge-worker.js`** (≈16 KiB minified ESM): Bundles `src/edge/worker.ts` + `src/protocol/*` for Cloudflare Workers.
 2. **`lib/index.js`** (Node 22 ESM): Bundles `src/host/index.ts` and injects `__DMT_EMBEDDED_EDGE_WORKER__` verbatim so `CloudflareWorkerDeployer` deploys the exact built Worker with zero filesystem reads or external CLIs.
 3. **`lib/client.js`** (DSH `window.__ModuleLoader__.load` wrapper, external `react`): Bundles `src/client/index.ts` for the DSH Web GUI.
 

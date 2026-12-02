@@ -122,6 +122,32 @@ describe("DMT v1 binary frame codec", () => {
     badOpen.set(badPathBytes, FRAME_HEADER_BYTES);
     expect(() => decodeFrame(badOpen)).toThrow(/path must start with/);
 
+    // Allow valid 200-599 statuses in HEAD frame (including 204/304/599)
+    for (const validStatus of [200, 204, 304, 599]) {
+      const encodedHead = encodeFrame({
+        type: FrameType.HEAD,
+        streamId: 1,
+        payload: { status: validStatus, headers: [], hasBody: validStatus === 200 },
+      });
+      const decodedHead = decodeFrame(encodedHead);
+      expect(decodedHead.type).toBe(FrameType.HEAD);
+      if (decodedHead.type === FrameType.HEAD) {
+        expect(decodedHead.payload.status).toBe(validStatus);
+      }
+    }
+
+    // Reject 1xx interim statuses and out-of-range statuses in HEAD frame
+    for (const invalidStatus of [100, 101, 199, 600]) {
+      const badHeadBytes = new TextEncoder().encode(
+        JSON.stringify({ status: invalidStatus, headers: [], hasBody: false }),
+      );
+      const badHead = new Uint8Array(FRAME_HEADER_BYTES + badHeadBytes.byteLength);
+      badHead[0] = FrameType.HEAD;
+      new DataView(badHead.buffer).setUint32(1, 1, false);
+      badHead.set(badHeadBytes, FRAME_HEADER_BYTES);
+      expect(() => decodeFrame(badHead)).toThrow(/Invalid HTTP status in HEAD frame/);
+    }
+
     // Oversized OPEN control frame
     const hugeHeaderValue = "x".repeat(MAX_CONTROL_FRAME_BYTES);
     expect(() =>
@@ -136,6 +162,12 @@ describe("DMT v1 binary frame codec", () => {
         },
       }),
     ).toThrow(/exceeds max control size/);
+
+    // Oversized RESET frame on decode
+    const rawOversizedReset = new Uint8Array(FRAME_HEADER_BYTES + MAX_CONTROL_FRAME_BYTES + 1);
+    rawOversizedReset[0] = FrameType.RESET;
+    new DataView(rawOversizedReset.buffer).setUint32(1, 1, false);
+    expect(() => decodeFrame(rawOversizedReset)).toThrow(/RESET frame payload exceeds limit/);
   });
 
   it("filters hop-by-hop and cf-* headers while preserving auth and API headers", () => {
@@ -162,13 +194,24 @@ describe("DMT v1 binary frame codec", () => {
     expect(isSensitiveBlockedPath("/.env")).toBe(true);
     expect(isSensitiveBlockedPath("/.env.local")).toBe(true);
     expect(isSensitiveBlockedPath("/.git/config")).toBe(true);
+    expect(isSensitiveBlockedPath("/%2e%2e/secret")).toBe(true);
     expect(isSensitiveBlockedPath("/%2e%2e/.env")).toBe(true);
+    expect(isSensitiveBlockedPath("/%252e%252e/secret")).toBe(true);
+    expect(isSensitiveBlockedPath("/%252e%252e/.env")).toBe(true);
+    expect(isSensitiveBlockedPath("/%25252e%25252e/.git/config")).toBe(true);
+    expect(isSensitiveBlockedPath("/%2525252e%2525252e/secret")).toBe(true);
     expect(isSensitiveBlockedPath("/v1/../.git/HEAD")).toBe(true);
+    expect(isSensitiveBlockedPath("/foo%5c..%5c.env")).toBe(true);
+    expect(isSensitiveBlockedPath("/foo\\..\\.git\\config")).toBe(true);
+    expect(isSensitiveBlockedPath("/node_modules/pkg")).toBe(true);
     expect(isSensitiveBlockedPath("/node_modules/pkg/index.js")).toBe(true);
     expect(isSensitiveBlockedPath("/sub/.ssh/id_rsa")).toBe(true);
 
     expect(isSensitiveBlockedPath("/v1/models")).toBe(false);
     expect(isSensitiveBlockedPath("/v1/chat/completions")).toBe(false);
+    expect(isSensitiveBlockedPath("/v1/search?q=100%25done")).toBe(false);
+    expect(isSensitiveBlockedPath("/api/data%25")).toBe(false);
     expect(isSensitiveBlockedPath("/.well-known/openid-configuration")).toBe(false);
+    expect(isSensitiveBlockedPath("/.well-known/acme-challenge/token")).toBe(false);
   });
 });

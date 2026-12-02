@@ -9,6 +9,7 @@ import type { CopyDict } from "../i18n.js";
 import {
   clearWizardApiToken,
   readWizardDraft,
+  subscribeWizardDraft,
   updateWizardDraft,
 } from "../wizard-draft.js";
 
@@ -81,19 +82,17 @@ export function WorkerDeploySteps(props: WorkerDeployStepsProps) {
     updateWizardDraft({ rotateSecret: value });
   }, []);
 
-  // Keep local inputs synchronized if the user runs Purge while the panel stays open.
+  // Keep local inputs synchronized across concurrent mounts and on Purge/reset.
   React.useEffect(() => {
-    if (!inspectResult && !deployResult && !hasWorkerSecret) {
-      const current = readWizardDraft();
-      if (!current.apiToken && !current.accountId && !current.hostname) {
-        setApiTokenState("");
-        setAccountIdState("");
-        setScriptNameState("dsh-magpie-tunnel");
-        setHostnameState(initialCustomHost);
-        setRotateSecretState(false);
-      }
-    }
-  }, [inspectResult, deployResult, hasWorkerSecret, initialCustomHost]);
+    return subscribeWizardDraft((nextDraft) => {
+      setApiTokenState((prev) => (prev === nextDraft.apiToken ? prev : nextDraft.apiToken));
+      setAccountIdState((prev) => (prev === nextDraft.accountId ? prev : nextDraft.accountId));
+      const nextScript = nextDraft.scriptName || "dsh-magpie-tunnel";
+      setScriptNameState((prev) => (prev === nextScript ? prev : nextScript));
+      setHostnameState((prev) => (prev === nextDraft.hostname ? prev : nextDraft.hostname));
+      setRotateSecretState((prev) => (prev === nextDraft.rotateSecret ? prev : nextDraft.rotateSecret));
+    });
+  }, []);
 
   React.useEffect(() => {
     if (!hostname && initialHostname && !isWorkersDevUrl(initialHostname)) {
@@ -264,9 +263,11 @@ export function WorkerDeploySteps(props: WorkerDeployStepsProps) {
             `${copy.workerSubdomainDetected}: ${
               inspectResult.workersSubdomain
                 ? `*.${inspectResult.workersSubdomain}.workers.dev`
-                : "（首次部署将自动开通）"
+                : copy.workerSubdomainAutoActivate
             }` +
-              (zones.length > 0 ? ` · 可用域名: ${zones.map((z) => z.name).join(", ")}` : ""),
+              (zones.length > 0
+                ? ` · ${copy.workerAvailableZonesLabel}: ${zones.map((z) => z.name).join(", ")}`
+                : ""),
           )
         : null,
     ),

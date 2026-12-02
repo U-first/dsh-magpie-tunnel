@@ -2,6 +2,17 @@
 
 All notable changes to `dsh-magpie-tunnel` are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Fail-Closed Mutation Auth Gate (`src/host/routes.ts`)**: Reject mutating POST requests when `browserAuth` is unavailable instead of failing open.
+- **Invalid `HEAD` & Oversized `RESET` Frame Protection (`src/protocol/frames.ts`, `src/edge/tunnel-core.ts`)**: Reject `1xx` and out-of-range status codes in `HEAD` frames (`200–599` only), enforce `MAX_CONTROL_FRAME_BYTES` when decoding `RESET` frames, and catch `headers.append()` / `new Response()` errors with a `502` JSON fallback.
+- **Startup Fast-Disconnect TDZ Race (`src/host/tunnel-manager.ts`)**: Eliminate temporal-dead-zone closure capture in `onUnexpectedExit` during `start()` and hot-reconnect.
+- **Client API Timeouts, Locale Errors & Sidebar Error Surfacing (`src/client/api.ts`, `src/client/i18n.ts`, `src/client/components/SidebarToggle.ts`)**: Add `AbortController` timeouts (`20s` default / `90s` long / `300s` binary-download operations), distinguish external `AbortSignal` cancellation from timeout with locale-aware messages, use a valid `<div>` container, and display structured start/stop error messages in the sidebar toggle.
+- **Edge Forwarding Header Spoofing & Global Buffer Budget (`src/edge/tunnel-core.ts`, `src/edge/worker.ts`)**: Strip client-supplied `x-forwarded-for`/`x-forwarded-proto` before rebuilding from `cf-connecting-ip`, enforce a `96 MiB` global pending-bytes cap (`503` + `RESET("global_buffer_exceeded")`), and emit `x-dmt-protocol: 1` on WebSocket upgrade responses.
+- **Sensitive Path Filter Accuracy (`src/protocol/frames.ts`)**: Decode only the pathname (up to 8 rounds, checking every round), split segments on both `/` and `\` (blocking `%5c` backslash traversal), and stop on malformed escapes without false-positive blocking legitimate `%25` query/path data.
+- **Cross-Mount Wizard Sync & Local Distribution (`src/client/wizard-draft.ts`, `scripts/deploy-local.mjs`, `docs/PROTOCOL.md`)**: Add pub-sub state sync across settings/plugin-detail mounts, include `docs/` and `README.en.md` in local deploy copies, and align Edge Worker size (`≈16 KiB`) and `RESET` frame limits in documentation.
+
 ## [1.0.0] - 2026-12-01
 
 ### Added

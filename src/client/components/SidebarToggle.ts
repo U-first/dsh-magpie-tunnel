@@ -13,6 +13,7 @@ export function SidebarToggle(props: SidebarToggleProps) {
   const { copy } = props;
   const [snapshot, setSnapshot] = React.useState<TunnelSnapshot | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [actionError, setActionError] = React.useState<string | null>(null);
 
   const phase = snapshot?.phase ?? "stopped";
   const dlState = snapshot?.downloadProgress?.state ?? "idle";
@@ -47,12 +48,21 @@ export function SidebarToggle(props: SidebarToggleProps) {
   const onToggle = async () => {
     if (transitioning || blockedByConfig) return;
     setBusy(true);
+    setActionError(null);
     try {
       const res = active ? await tunnelApi.stop() : await tunnelApi.start();
+      if (res && res.ok === false) {
+        setActionError(res.error || (active ? copy.sidebarStopFailed : copy.sidebarStartFailed));
+        if (res.snapshot) {
+          setSnapshot(res.snapshot);
+        }
+        return;
+      }
       if (res?.snapshot) {
         setSnapshot(res.snapshot);
       }
-    } catch {
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : copy.sidebarActionFailed);
       try {
         const latest = await tunnelApi.getState();
         setSnapshot(latest.snapshot);
@@ -78,14 +88,16 @@ export function SidebarToggle(props: SidebarToggleProps) {
 
   const tooltip = missingTip
     ? missingTip
-    : snapshot?.lastError
-      ? `${copy.sidebarLabel}: ${snapshot.lastError}`
-      : snapshot?.publicUrl
-        ? `${copy.sidebarLabel} (${phaseLabel}) — ${snapshot.publicUrl}`
-        : `${copy.sidebarLabel} (${phaseLabel})`;
+    : actionError
+      ? `${copy.sidebarLabel}: ${actionError}`
+      : snapshot?.lastError
+        ? `${copy.sidebarLabel}: ${snapshot.lastError}`
+        : snapshot?.publicUrl
+          ? `${copy.sidebarLabel} (${phaseLabel}) — ${snapshot.publicUrl}`
+          : `${copy.sidebarLabel} (${phaseLabel})`;
 
   return React.createElement(
-    "span",
+    "div",
     {
       className: "dmt-sidebar-wrap",
       title: tooltip,
@@ -107,5 +119,12 @@ export function SidebarToggle(props: SidebarToggleProps) {
       React.createElement("span", null, copy.sidebarLabel),
       React.createElement("span", { className: "dmt-sidebar-phase" }, phaseLabel),
     ),
+    actionError
+      ? React.createElement(
+          "div",
+          { className: "dmt-sidebar-error", role: "alert" },
+          actionError,
+        )
+      : null,
   );
 }

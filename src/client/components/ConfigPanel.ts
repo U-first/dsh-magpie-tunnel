@@ -18,6 +18,7 @@ import { TunnelIcon } from "../icons.js";
 import {
   clearWizardDraft,
   readWizardDraft,
+  subscribeWizardDraft,
   updateWizardDraft,
 } from "../wizard-draft.js";
 import { AdvancedConfigCard } from "./AdvancedConfigCard.js";
@@ -85,6 +86,13 @@ export function ConfigPanel(props: ConfigPanelProps) {
   React.useEffect(() => {
     void refreshState(true);
   }, [refreshState]);
+
+  React.useEffect(() => {
+    return subscribeWizardDraft((nextDraft) => {
+      setWorkerInspect(nextDraft.inspectResult);
+      setWorkerDeploy(nextDraft.deployResult);
+    });
+  }, []);
 
   React.useEffect(() => {
     const timer = setInterval(() => {

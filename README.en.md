@@ -37,7 +37,7 @@
 
 | Aspect | Zero-Binary `worker-ws` Engine (v1.0 Default) | Classic `cloudflared` Sidecar Engine (Optional) |
 | --- | --- | --- |
-| **External Binary Size** | **0 MB** (runs natively in Node >= 22; embedded Edge Worker is **14.7 KB**) | ~53 MB (downloaded on demand to private dir with SHA-256 verification) |
+| **External Binary Size** | **0 MB** (runs natively in Node >= 22; embedded Edge Worker is **≈16 KiB**) | ~53 MB (downloaded on demand to private dir with SHA-256 verification) |
 | **Process Footprint** | In-process (no extra child process) | Managed child sidecar (~35–65 MB RAM, isolated crash boundary) |
 | **Domain Requirement** | **Free `*.workers.dev`** OR **Cloudflare Custom Domain** | Cloudflare-hosted domain or Zero Trust Tunnel Token |
 | **Setup Experience** | One-shot CF API Token → **1-Click REST API Auto-Deploy** | Browser OAuth → 1-Click Tunnel + DNS / Import `~/.cloudflared` |
@@ -50,7 +50,7 @@
 - **Guided, Beginner-Friendly Setup Wizard**:
   - Visual 4-step progress bar, smart disabled **Start Tunnel** button with missing-step hover tooltip until ready, default-collapsed Advanced Settings drawer, and built-in zero-dependency SVG QR code for instant mobile scanning.
   - **Step 1**: Verify a one-shot Cloudflare API Token (kept strictly in RAM across panel close/reopen, cleared automatically after deploy, never written to disk).
-  - **Step 2**: Auto-discovers active zones & existing Worker domains, avoids occupied DNS records (`[100117]` conflict recovery), auto-provisions missing `workers.dev` subdomains (`[10063]`), uploads the 14.7 KB ESM worker + SQLite Hibernatable Durable Object, injects a random 256-bit `TUNNEL_SECRET`, and verifies `/_dmt/health`.
+  - **Step 2**: Auto-discovers active zones & existing Worker domains, avoids occupied DNS records (`[100117]` conflict recovery), auto-provisions missing `workers.dev` subdomains (`[10063]`), uploads the ≈16 KiB ESM worker + SQLite Hibernatable Durable Object, injects a random 256-bit `TUNNEL_SECRET`, and verifies `/_dmt/health`.
   - **Step 3**: Paste or one-click auto-detect your local **Magpie Gateway API Key** from DSH (optional—remote clients' `Authorization: Bearer` headers are forwarded transparently while the 401/403 anti-naked preflight remains enforced).
 - **Proxy / TUN / Fake-IP Resilient Networking**: Built-in DoH (`1.1.1.1`) + direct-IP SNI health check and direct-IP WebSocket fallback bypass stale local/TUN negative DNS caches right after binding a new custom domain; Cloudflare API requests automatically retry across system proxy and fresh `Connection: close` sockets.
 - **4-Gate Anti-Naked-Exposure Preflight**: Blocks startup unless your local origin rejects unauthenticated proxied requests with `401` or `403`.
@@ -81,7 +81,7 @@ Any standard **OpenAI-compatible client (Base URL + API Key)** on any network wo
 
 No external binary is downloaded on install when using the default `worker-ws` engine.
 
-### 2. Complete the 3-Step Wizard
+### 2. Complete the 4-Step Wizard
 
 Open **Settings → Magpie Tunnel** (default tab: **Zero-Binary Worker (Recommended)**):
 
@@ -104,7 +104,7 @@ Open **Settings → Magpie Tunnel** (default tab: **Zero-Binary Worker (Recommen
 ```mermaid
 flowchart LR
   Clients["Remote Devices & Clients<br/>Cherry Studio / ChatBox / Cursor /<br/>Open WebUI / LobeChat / dsh-go"]
-  Edge["Cloudflare Worker +<br/>Hibernatable Durable Object<br/>(14.7 KB ESM, dmt.v1)"]
+  Edge["Cloudflare Worker +<br/>Hibernatable Durable Object<br/>(≈16 KiB ESM, dmt.v1)"]
   Host["DSH Host Built-In worker-ws<br/>(Zero External Binary, Flow Control)"]
   Origin["Local Magpie / OpenAI Gateway<br/>http://127.0.0.1:3425"]
 

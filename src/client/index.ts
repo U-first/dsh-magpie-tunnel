@@ -2,7 +2,7 @@ import React from "react";
 import { PACKAGE_ID } from "../shared/defaults.js";
 import { ConfigPanel } from "./components/ConfigPanel.js";
 import { SidebarToggle } from "./components/SidebarToggle.js";
-import { detectLocale, getCopy, type LocaleKey } from "./i18n.js";
+import { detectLocale, getCopy, setActiveLocale, type LocaleKey } from "./i18n.js";
 import { TunnelIcon } from "./icons.js";
 import { installPluginStyles } from "./styles.js";
 
@@ -97,12 +97,22 @@ class PluginErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBound
 }
 
 function useLiveLocale(ctx: ClientContextLike): LocaleKey {
-  const [locale, setLocale] = React.useState<LocaleKey>(() => detectLocale(ctx));
+  const [locale, setLocale] = React.useState<LocaleKey>(() => {
+    const initial = detectLocale(ctx);
+    setActiveLocale(initial);
+    return initial;
+  });
+
+  React.useEffect(() => {
+    setActiveLocale(locale);
+  }, [locale]);
 
   React.useEffect(() => {
     if (typeof ctx.on !== "function") return;
     const dispose = ctx.on("locale/change", () => {
-      setLocale(detectLocale(ctx));
+      const next = detectLocale(ctx);
+      setActiveLocale(next);
+      setLocale(next);
     });
     return () => {
       if (typeof dispose === "function") dispose();

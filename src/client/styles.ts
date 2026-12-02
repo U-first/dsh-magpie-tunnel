@@ -65,6 +65,16 @@ export const PLUGIN_CSS = `
   font-size: 11px;
   color: var(--dsw-alias-label-secondary, #888);
 }
+.dmt-sidebar-error {
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--dsw-alias-status-error, #ef4444);
+  background: rgba(239, 68, 68, 0.1);
+  word-break: break-word;
+}
 
 .dmt-panel {
   display: flex;

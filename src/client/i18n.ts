@@ -7,6 +7,9 @@ export interface CopyDict {
   pluginSubtitle: string;
   settingsNav: string;
   sidebarLabel: string;
+  sidebarStartFailed: string;
+  sidebarStopFailed: string;
+  sidebarActionFailed: string;
   phaseLabels: Record<TunnelPhase, string>;
   modeLabels: Record<TunnelMode, string>;
   modeHints: Record<TunnelMode, string>;
@@ -67,6 +70,8 @@ export interface CopyDict {
   workerInspectingBtn: string;
   workerAccountLabel: string;
   workerSubdomainDetected: string;
+  workerSubdomainAutoActivate: string;
+  workerAvailableZonesLabel: string;
   workerQuickPickLabel: string;
   workerQuickPickReuseHint: string;
   workerQuickPickCustomHint: string;
@@ -168,6 +173,9 @@ const ZH: CopyDict = {
     "按步骤完成配置后，即可把这台电脑上的 AI 模型安全映射到手机、Cherry Studio、ChatBox、Cursor 等跨网络设备使用。",
   settingsNav: "Magpie 隧道",
   sidebarLabel: "Magpie 隧道",
+  sidebarStartFailed: "启动失败",
+  sidebarStopFailed: "停止失败",
+  sidebarActionFailed: "操作失败",
   phaseLabels: {
     stopped: "未开启",
     installing: "准备组件中",
@@ -248,6 +256,8 @@ const ZH: CopyDict = {
   workerInspectingBtn: "正在连接 Cloudflare…",
   workerAccountLabel: "选择 Cloudflare 账户",
   workerSubdomainDetected: "已识别免费子域",
+  workerSubdomainAutoActivate: "（首次部署将自动开通）",
+  workerAvailableZonesLabel: "可用域名",
   workerQuickPickLabel: "快捷选择网址：",
   workerQuickPickReuseHint: "已绑定，可直接复用",
   workerQuickPickCustomHint: "手机免代理直连",
@@ -352,6 +362,9 @@ const EN: CopyDict = {
     "Complete 3 simple steps to securely reach your local AI models from your phone, Cherry Studio, ChatBox, Cursor, or any remote device.",
   settingsNav: "Magpie Tunnel",
   sidebarLabel: "Magpie Tunnel",
+  sidebarStartFailed: "Failed to start",
+  sidebarStopFailed: "Failed to stop",
+  sidebarActionFailed: "Action failed",
   phaseLabels: {
     stopped: "Off",
     installing: "Preparing",
@@ -432,6 +445,8 @@ const EN: CopyDict = {
   workerInspectingBtn: "Checking Cloudflare…",
   workerAccountLabel: "Cloudflare Account",
   workerSubdomainDetected: "Free subdomain ready",
+  workerSubdomainAutoActivate: "(auto-activated on first deploy)",
+  workerAvailableZonesLabel: "Available domains",
   workerQuickPickLabel: "Quick pick URL:",
   workerQuickPickReuseHint: "Already bound — reuse",
   workerQuickPickCustomHint: "Direct access everywhere",
@@ -535,6 +550,16 @@ interface LocaleServiceLike {
   current?: string;
 }
 
+let activeLocale: LocaleKey | null = null;
+
+export function setActiveLocale(locale: LocaleKey | null): void {
+  activeLocale = locale;
+}
+
+export function getActiveLocale(): LocaleKey {
+  return activeLocale ?? detectLocale();
+}
+
 export function detectLocale(ctx?: { get?: (name: string) => unknown }): LocaleKey {
   try {
     const svc = ctx?.get?.("locale") as LocaleServiceLike | undefined;
@@ -549,6 +574,16 @@ export function detectLocale(ctx?: { get?: (name: string) => unknown }): LocaleK
 
 export function getCopy(locale: LocaleKey): CopyDict {
   return locale === "en" ? EN : ZH;
+}
+
+export function formatRequestTimeout(seconds: number, suffix: string, locale = getActiveLocale()): string {
+  return locale === "en"
+    ? `Request timed out after ${seconds}s (${suffix})`
+    : `请求超时（${seconds} 秒，${suffix}）`;
+}
+
+export function formatRequestCancelled(suffix: string, locale = getActiveLocale()): string {
+  return locale === "en" ? `Request cancelled (${suffix})` : `请求已取消（${suffix}）`;
 }
 
 /**

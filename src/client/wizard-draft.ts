@@ -41,8 +41,30 @@ function createEmptyDraft(): WizardDraftState {
   };
 }
 
+type WizardDraftListener = (draft: WizardDraftState) => void;
+
 let memoryDraft: WizardDraftState = createEmptyDraft();
 let hydratedFromSession = false;
+const listeners = new Set<WizardDraftListener>();
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  const snapshot = { ...memoryDraft };
+  for (const listener of Array.from(listeners)) {
+    try {
+      listener(snapshot);
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+}
+
+export function subscribeWizardDraft(listener: WizardDraftListener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 function getSessionStorage(): Storage | null {
   try {
@@ -117,12 +139,14 @@ export function updateWizardDraft(patch: Partial<WizardDraftState>): WizardDraft
   hydrateNonSecretProgressOnce();
   memoryDraft = { ...memoryDraft, ...patch };
   persistNonSecretProgress();
+  notifyListeners();
   return { ...memoryDraft };
 }
 
 export function clearWizardApiToken(): void {
   hydrateNonSecretProgressOnce();
   memoryDraft = { ...memoryDraft, apiToken: "" };
+  notifyListeners();
 }
 
 export function clearWizardDraft(): void {
@@ -134,10 +158,12 @@ export function clearWizardDraft(): void {
   } catch {
     // Ignore storage error.
   }
+  notifyListeners();
 }
 
 /** Test-only helper to simulate a browser page reload (RAM wiped, sessionStorage retained). */
 export function resetWizardMemoryForTest(): void {
   memoryDraft = createEmptyDraft();
   hydratedFromSession = false;
+  listeners.clear();
 }

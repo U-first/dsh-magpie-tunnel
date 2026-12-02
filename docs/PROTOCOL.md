@@ -46,7 +46,7 @@ Every multiplexed message on the control WebSocket is a **binary** frame:
 | `2` | `HEAD` | Host → Edge | UTF-8 JSON `{ status, headers: [k,v][], hasBody }` | `256 KiB` | Delivers response status & filtered headers immediately on response arrival. |
 | `3` | `DATA` | Bidirectional | Raw bytes | `64 KiB` | Body chunk. Always bounded well below Cloudflare's 1 MiB WebSocket message limit. |
 | `4` | `END` | Bidirectional | Empty (`0` bytes) | `0` | Clean half-close of the sender's body stream. |
-| `5` | `RESET` | Bidirectional | UTF-8 reason string | `4 KiB` | Aborts the stream immediately and tears down the peer's HTTP socket/controller. |
+| `5` | `RESET` | Bidirectional | UTF-8 reason string (encoder truncates to 512 UTF-16 code units) | `≤ 256 KiB` (bounded by control-frame limit) | Aborts the stream immediately and tears down the peer's HTTP socket/controller. |
 | `6` | `WINDOW` | Bidirectional | `uint32 BE` `grantBytes` (`>= 1`) | `4` bytes | Grants additional receive-window credit to the peer for `streamId`. |
 
 ---
@@ -96,8 +96,9 @@ Each stream maintains independent `SendWindow` and `ReceiveWindow` trackers in b
 | `DEFAULT_INITIAL_WINDOW_BYTES` | `256 KiB` | Initial in-flight credit per stream before requiring a `WINDOW` grant. |
 | `WINDOW_REFILL_RATIO` | `0.5` | Receiver emits a `WINDOW` frame once >= 50% of its current window has been drained downstream. |
 | `MAX_STREAM_WINDOW_BYTES` | `4 MiB` | Adaptive ceiling: if a full window drains in `< 1s` with zero backlog, the receiver doubles its window up to 4 MiB for fast multimodal uploads/downloads. |
+| `DEFAULT_MAX_TOTAL_PENDING_BYTES` | `96 MiB` | Global pending response buffer ceiling across all concurrent streams inside a single Durable Object isolate (`503` + `RESET(sid, "global_buffer_exceeded")` on breach). |
 
-Violation of window credit (`inFlight + bytes > currentWindow`) triggers an immediate `RESET(sid, "window_exceeded")`, protecting Cloudflare Worker's 128 MiB memory ceiling from runaway streams.
+Violation of per-stream window credit (`inFlight + bytes > currentWindow`) triggers an immediate `RESET(sid, "window_exceeded")`, and exceeding the global pending buffer cap triggers `RESET(sid, "global_buffer_exceeded")`, protecting Cloudflare Worker's 128 MiB memory ceiling from runaway or fan-out streams.
 
 ---
 

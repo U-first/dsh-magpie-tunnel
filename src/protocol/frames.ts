@@ -206,7 +206,8 @@ export function decodeFrame(raw: Uint8Array | ArrayBuffer | ArrayBufferView): Tu
       }
       const parsed = JSON.parse(textDecoder.decode(payloadBytes)) as Record<string, unknown>;
       const status = Number(parsed.status);
-      if (!Number.isInteger(status) || status < 100 || status > 599) {
+      // Reject 1xx interim statuses (e.g. 101 throws RangeError in new Response()).
+      if (!Number.isInteger(status) || status < 200 || status > 599) {
         throw new Error(`Invalid HTTP status in HEAD frame: ${String(parsed.status)}`);
       }
       return {
@@ -236,6 +237,9 @@ export function decodeFrame(raw: Uint8Array | ArrayBuffer | ArrayBufferView): Tu
       return { type: FrameType.END, streamId };
     }
     case FrameType.RESET: {
+      if (payloadBytes.byteLength > MAX_CONTROL_FRAME_BYTES) {
+        throw new Error("RESET frame payload exceeds limit");
+      }
       return {
         type: FrameType.RESET,
         streamId,
@@ -304,16 +308,8 @@ export function filterForwardedHeaders(entries: Iterable<HeaderEntry>): HeaderEn
  * Blocks sensitive dot-files, traversal segments, and `node_modules` paths at the edge
  * before traffic ever enters the local tunnel (defense-in-depth, CWE-441).
  */
-export function isSensitiveBlockedPath(rawPath: string): boolean {
-  let decoded = rawPath;
-  try {
-    decoded = decodeURIComponent(rawPath);
-  } catch {
-    return true;
-  }
-  const pathname = decoded.split("?", 1)[0] ?? "/";
-  const segments = pathname.split("/");
-  for (const seg of segments) {
+function hasSensitiveSegment(pathname: string): boolean {
+  for (const seg of pathname.split(/[/\\]/)) {
     if (!seg) continue;
     const lower = seg.toLowerCase();
     if (lower === ".." || lower === "." || lower === "node_modules") {
@@ -325,4 +321,26 @@ export function isSensitiveBlockedPath(rawPath: string): boolean {
     }
   }
   return false;
+}
+
+export function isSensitiveBlockedPath(rawPath: string): boolean {
+  // Decode the PATHNAME only — query strings carry legitimate %25 data (e.g. q=100%25done)
+  // and must not be decoded or treated as traversal.
+  let candidate = rawPath.split("?", 1)[0] || "/";
+  // Check every round: any layer revealing a sensitive segment is blocked.
+  // 8 rounds covers deeply nested encoding while the stable-state break bounds DoS cost.
+  for (let i = 0; i < 8; i += 1) {
+    if (hasSensitiveSegment(candidate)) return true;
+    let next: string;
+    try {
+      next = decodeURIComponent(candidate);
+    } catch {
+      // Malformed escape in pathname: stop decoding and judge the current layer.
+      // Do NOT reject outright — that false-positives on legitimate percent data.
+      break;
+    }
+    if (next === candidate) break;
+    candidate = next;
+  }
+  return hasSensitiveSegment(candidate);
 }

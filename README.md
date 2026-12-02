@@ -29,7 +29,7 @@
 
 ---
 
-> **一句话说明**：在 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) 中安装本插件后，**无需下载 53 MB 外部二进制、无需装 `wrangler`、无需自有域名也可开箱使用**——插件内置纯 Node 22 的 **零二进制 Cloudflare Worker WS 引擎**（仅内嵌 **14.7 KB** 边缘脚本，适配 Cloudflare Free 套餐）与经典的 **官方 `cloudflared` 引擎**，只需在界面完成 **3 步配置**，即可把本机 Magpie 网关（或任意带鉴权的本地 OpenAI 兼容服务）发布为固定 HTTPS 公网地址，供**任何网络下的电脑、平板、手机与主流 AI 客户端**直接调用。
+> **一句话说明**：在 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) 中安装本插件后，**无需下载 53 MB 外部二进制、无需装 `wrangler`、无需自有域名也可开箱使用**——插件内置纯 Node 22 的 **零二进制 Cloudflare Worker WS 引擎**（仅内嵌 **≈16 KiB** 边缘脚本，适配 Cloudflare Free 套餐）与经典的 **官方 `cloudflared` 引擎**，只需在界面完成 **4 步引导配置**，即可把本机 Magpie 网关（或任意带鉴权的本地 OpenAI 兼容服务）发布为固定 HTTPS 公网地址，供**任何网络下的电脑、平板、手机与主流 AI 客户端**直接调用。
 
 ---
 
@@ -37,7 +37,7 @@
 
 | 维度 | 零二进制 Worker WS 引擎（v1.0 默认推荐） | 经典 `cloudflared` Sidecar 引擎（可选切换） |
 | --- | --- | --- |
-| **外部二进制体积** | **0 MB**（内置于 DSH Host，边缘脚本仅 `14.7 KB`） | ~53 MB（按需自动下载至插件私有目录，SHA-256 校验） |
+| **外部二进制体积** | **0 MB**（内置于 DSH Host，边缘脚本仅 `≈16 KiB`） | ~53 MB（按需自动下载至插件私有目录，SHA-256 校验） |
 | **本地进程 / 内存** | 进程内运行（无额外子进程，内存增量极低） | 独立托管子进程（约 35–65 MB RAM，支持故障隔离） |
 | **域名要求** | 支持**免费 `*.workers.dev`** 或 **自有 Cloudflare 域名** | 需自有 Cloudflare 托管域名或 Zero Trust Token |
 | **配置方式** | 粘贴一次 Cloudflare API Token → **一键 REST API 自动部署** | 浏览器 OAuth 授权 → 一键建隧道 + 绑定 DNS / 导入本地配置 |
@@ -50,7 +50,7 @@
 - **新手友好的引导式配置体验**：
   - 顶部 4 步进度条清晰指引；未完成必要配置前「开启隧道」按钮自动禁用，悬停提示具体缺失步骤；低频技术参数默认折叠在「高级设置」抽屉中。
   - **步骤 1**：粘贴一次 Cloudflare API Token 检测账号、可用域名与已绑定域名（Token 仅驻留内存，关闭再重开设置页进度不丢，部署后自动清空，**绝不落盘**）。
-  - **步骤 2**：自动避开旧 DNS 冲突、推荐可直接复用的域名；点击 **「一键部署边缘 Worker 并自动配置」** 自动上传 14.7 KB 脚本、创建 Hibernatable Durable Object、注入随机 256-bit `TUNNEL_SECRET`、绑定自有域名或免费 `*.workers.dev`（首次缺子域自动注册）并通过 DoH 直连验证 `/_dmt/health`。
+  - **步骤 2**：自动避开旧 DNS 冲突、推荐可直接复用的域名；点击 **「一键部署边缘 Worker 并自动配置」** 自动上传 ≈16 KiB 脚本、创建 Hibernatable Durable Object、注入随机 256-bit `TUNNEL_SECRET`、绑定自有域名或免费 `*.workers.dev`（首次缺子域自动注册）并通过 DoH 直连验证 `/_dmt/health`。
   - **步骤 3**：一键从本机 DSH 自动读取或粘贴 **Magpie 网关 API 密钥**（可选；不填时隧道仍会原样透传手机端携带的 `Authorization: Bearer`，且启动预检依然强制防裸奔）。
 - **代理 / Clash TUN 环境零坑直连**：内置 DoH（`1.1.1.1`）+ 直连 IP SNI 探测与 WebSocket 回退，彻底避免刚绑定新自定义域名时被本地 TUN/Fake-IP 负缓存导致握手失败；Cloudflare API 请求支持系统代理 + 短连接自动重试。
 - **跨设备扫码即连 & 四道防裸奔预检**：内置零依赖 SVG 二维码与一键复制 Base URL / 密钥；每次启动强制校验本地服务存活与**无密钥代理请求必须返回 `401/403`**。
@@ -92,7 +92,7 @@ dsh plugin --profile web add github:U-first/dsh-magpie-tunnel
 
 ---
 
-### 第 2 步：在插件面板中完成 3 步向导
+### 第 2 步：在插件面板中完成 4 步向导
 
 打开 **设置 → Magpie 隧道**（或 **插件 → dsh-magpie-tunnel**），默认位于 **「零二进制 Worker（推荐）」** 页签：
 
@@ -124,7 +124,7 @@ dsh plugin --profile web add github:U-first/dsh-magpie-tunnel
 ```mermaid
 flowchart LR
   Clients["跨网设备与客户端<br/>Cherry Studio / ChatBox / Cursor /<br/>Open WebUI / LobeChat / dsh-go"]
-  Edge["Cloudflare Worker +<br/>Hibernatable Durable Object<br/>(14.7 KB ESM, dmt.v1 协议)"]
+  Edge["Cloudflare Worker +<br/>Hibernatable Durable Object<br/>(≈16 KiB ESM, dmt.v1 协议)"]
   Host["DSH Host 内置 worker-ws 引擎<br/>(零外部二进制, 滑动窗口背压)"]
   Origin["本地 Magpie / OpenAI 网关<br/>http://127.0.0.1:3425"]
 
