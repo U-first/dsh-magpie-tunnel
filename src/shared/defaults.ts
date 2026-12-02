@@ -1,7 +1,7 @@
 import type { CloudflareAuthStatus, DownloadProgress, TunnelConfig } from "./types.js";
 
 export const PACKAGE_ID = "dsh-magpie-tunnel";
-export const PLUGIN_VERSION = "1.0.0";
+export const PLUGIN_VERSION = "1.0.1";
 export const API_PREFIX = "/dsh-magpie-tunnel";
 export const TOOL_STATUS_NAME = "magpie_tunnel_status";
 

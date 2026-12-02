@@ -2,10 +2,10 @@
 
 All notable changes to `dsh-magpie-tunnel` are documented in this file.
 
-## [Unreleased]
+## [1.0.1] - 2026-12-03
 
 ### Fixed
-- **Fail-Closed Mutation Auth Gate (`src/host/routes.ts`)**: Reject mutating POST requests when `browserAuth` is unavailable instead of failing open.
+- **Full DSH Host Admission Gate (`src/host/routes.ts`)**: Guard every GET and POST HTTP route through DSH host admission (`connection.admit` → `connection.requestRejection` → `connection.browserAuth`) with fail-closed semantics, defending against cross-site browser requests and unauthenticated callers.
 - **Invalid `HEAD` & Oversized `RESET` Frame Protection (`src/protocol/frames.ts`, `src/edge/tunnel-core.ts`)**: Reject `1xx` and out-of-range status codes in `HEAD` frames (`200–599` only), enforce `MAX_CONTROL_FRAME_BYTES` when decoding `RESET` frames, and catch `headers.append()` / `new Response()` errors with a `502` JSON fallback.
 - **Startup Fast-Disconnect TDZ Race (`src/host/tunnel-manager.ts`)**: Eliminate temporal-dead-zone closure capture in `onUnexpectedExit` during `start()` and hot-reconnect.
 - **Client API Timeouts, Locale Errors & Sidebar Error Surfacing (`src/client/api.ts`, `src/client/i18n.ts`, `src/client/components/SidebarToggle.ts`)**: Add `AbortController` timeouts (`20s` default / `90s` long / `300s` binary-download operations), distinguish external `AbortSignal` cancellation from timeout with locale-aware messages, use a valid `<div>` container, and display structured start/stop error messages in the sidebar toggle.

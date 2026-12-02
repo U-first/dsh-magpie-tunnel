@@ -177,8 +177,15 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
     await rm(tmpDir, { recursive: true, force: true });
   });
 
-  it("allows read-only GET /state and blocks unauthenticated POST mutations with 401", async () => {
-    const stateRes = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel/state`);
+  it("blocks unauthenticated GET and POST routes and allows authenticated GET /state", async () => {
+    for (const ep of ["/state", "/config", "/logs"]) {
+      const unauthGet = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel${ep}`);
+      expect(unauthGet.status, `GET ${ep} must require host admission`).toBe(401);
+    }
+
+    const stateRes = await fetch(`${apiBaseUrl}/dsh-magpie-tunnel/state`, {
+      headers: { cookie: "dsh_session=signed-ok" },
+    });
     expect(stateRes.status).toBe(200);
     const stateJson = (await stateRes.json()) as {
       cookieGateEnforced: boolean;
@@ -340,7 +347,7 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
     expect(stopJson.snapshot.phase).toBe("stopped");
   });
 
-  it("fails closed on mutating POST routes when browserAuth is unavailable", async () => {
+  it("fails closed on all GET and POST routes when connection service is unavailable", async () => {
     const noAuthRoutes = new Map<
       string,
       (req: http.IncomingMessage, res: http.ServerResponse) => void | Promise<void>
@@ -374,10 +381,10 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
     const baseUrl = `http://127.0.0.1:${addr.port}`;
 
     try {
-      const stateRes = await fetch(`${baseUrl}/dsh-magpie-tunnel/state`);
-      expect(stateRes.status).toBe(200);
-      const stateJson = (await stateRes.json()) as { cookieGateEnforced: boolean };
-      expect(stateJson.cookieGateEnforced).toBe(false);
+      for (const ep of ["/state", "/config", "/logs"]) {
+        const res = await fetch(`${baseUrl}/dsh-magpie-tunnel${ep}`);
+        expect(res.status, `GET ${ep} must fail closed with 401`).toBe(401);
+      }
 
       const mutatingEndpoints = [
         "/config",
@@ -409,5 +416,94 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
     } finally {
       await new Promise<void>((r) => noAuthServer.close(() => r()));
     }
+  });
+
+  it("enforces connection.admit and connection.requestRejection across GET and POST routes", async () => {
+    const runWithConnection = async (
+      connection: NonNullable<CordisScopeLike["connection"]>,
+      fn: (baseUrl: string) => Promise<void>,
+    ) => {
+      const routes = new Map<
+        string,
+        (req: http.IncomingMessage, res: http.ServerResponse) => void | Promise<void>
+      >();
+      registerTunnelRoutes(
+        {
+          webServer: {
+            protocol: "http:",
+            register(route) {
+              routes.set(route.path, route.handler);
+              return () => routes.delete(route.path);
+            },
+          },
+          connection,
+        },
+        manager,
+      );
+      const server = http.createServer((req, res) => {
+        const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
+        const handler = routes.get(pathname);
+        if (!handler) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        void handler(req, res);
+      });
+      await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+      const addr = server.address() as { port: number };
+      try {
+        await fn(`http://127.0.0.1:${addr.port}`);
+      } finally {
+        await new Promise<void>((r) => server.close(() => r()));
+      }
+    };
+
+    await runWithConnection(
+      {
+        admit(req) {
+          if (req.headers["sec-fetch-site"] === "cross-site") return { rejection: 403 };
+          if (req.headers.cookie === "dsh_admit=ok") return { peer: { principal: { kind: "owner" } } };
+          return { rejection: 401 };
+        },
+      },
+      async (baseUrl) => {
+        const cross = await fetch(`${baseUrl}/dsh-magpie-tunnel/state`, {
+          headers: { "sec-fetch-site": "cross-site" },
+        });
+        expect(cross.status).toBe(403);
+
+        const unauth = await fetch(`${baseUrl}/dsh-magpie-tunnel/state`);
+        expect(unauth.status).toBe(401);
+
+        const ok = await fetch(`${baseUrl}/dsh-magpie-tunnel/state`, {
+          headers: { cookie: "dsh_admit=ok" },
+        });
+        expect(ok.status).toBe(200);
+        const body = (await ok.json()) as { cookieGateEnforced: boolean };
+        expect(body.cookieGateEnforced).toBe(true);
+      },
+    );
+
+    await runWithConnection(
+      {
+        requestRejection(req) {
+          if (req.headers["sec-fetch-site"] === "cross-site") return 403;
+          if (req.headers.cookie === "dsh_legacy=ok") return undefined;
+          return 401;
+        },
+      },
+      async (baseUrl) => {
+        const cross = await fetch(`${baseUrl}/dsh-magpie-tunnel/logs`, {
+          headers: { "sec-fetch-site": "cross-site" },
+        });
+        expect(cross.status).toBe(403);
+
+        const ok = await fetch(`${baseUrl}/dsh-magpie-tunnel/logs`, {
+          headers: { cookie: "dsh_legacy=ok" },
+        });
+        expect(ok.status).toBe(200);
+      },
+    );
   });
 });

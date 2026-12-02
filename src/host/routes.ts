@@ -24,7 +24,11 @@ export interface BrowserAuthLike {
   isAuthenticated?: (req: IncomingMessage, secure: boolean) => boolean;
 }
 
+export type PeerAdmissionLike = { readonly peer: unknown } | { readonly rejection: number };
+
 export interface ConnectionServiceLike {
+  admit?: (req: IncomingMessage) => PeerAdmissionLike;
+  requestRejection?: (req: IncomingMessage) => number | undefined;
   browserAuth?: BrowserAuthLike;
 }
 
@@ -32,6 +36,7 @@ export interface CordisScopeLike {
   get?: (name: string) => unknown;
   effect?: (callback: () => (() => void) | void, label?: string) => (() => void) | void;
   webServer?: WebServerLike;
+  connection?: ConnectionServiceLike;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -96,8 +101,10 @@ function resolveConnectionService(
   rootCtx?: CordisScopeLike,
 ): ConnectionServiceLike | null {
   for (const candidate of [scoped, rootCtx]) {
+    if (!candidate) continue;
+    if (candidate.connection) return candidate.connection;
     try {
-      const conn = candidate?.get?.("connection") as ConnectionServiceLike | undefined;
+      const conn = candidate.get?.("connection") as ConnectionServiceLike | undefined;
       if (conn) return conn;
     } catch {
       // Optional service in standalone compositions.
@@ -108,8 +115,10 @@ function resolveConnectionService(
 
 /**
  * Registers all `/dsh-magpie-tunnel/*` HTTP endpoints on DSH's shared webServer.
- * Every mutating or secret-revealing POST route is guarded by DSH's signed browserAuth session
- * cookie so shell scripts or AI agents cannot toggle exposure or read keys without the human GUI.
+ * Every route (both GET and POST) is guarded by DSH host admission
+ * (`connection.admit` / `connection.requestRejection` / `connection.browserAuth`)
+ * with fail-closed semantics so third-party web pages or unauthenticated callers
+ * cannot read status or control the tunnel.
  */
 export function registerTunnelRoutes(
   scoped: CordisScopeLike,
@@ -123,22 +132,52 @@ export function registerTunnelRoutes(
 
   const isCookieGateEnforced = (): boolean => {
     const conn = resolveConnectionService(scoped, rootCtx);
-    return typeof conn?.browserAuth?.isAuthenticated === "function";
+    return (
+      typeof conn?.admit === "function" ||
+      typeof conn?.requestRejection === "function" ||
+      typeof conn?.browserAuth?.isAuthenticated === "function"
+    );
   };
 
-  const checkMutationAuth = (req: IncomingMessage): boolean => {
+  const checkRequestAdmission = (req: IncomingMessage): number | null => {
     const conn = resolveConnectionService(scoped, rootCtx);
-    const auth = conn?.browserAuth;
-    if (!auth || typeof auth.isAuthenticated !== "function") {
-      // Fail-closed: reject mutating/secret-revealing POST requests when browserAuth is unavailable.
-      return false;
+    if (!conn) return 401;
+
+    if (typeof conn.admit === "function") {
+      try {
+        const admission = conn.admit(req);
+        if (admission && "rejection" in admission && typeof admission.rejection === "number") {
+          return admission.rejection;
+        }
+        if (admission && "peer" in admission) {
+          return null;
+        }
+        return 403;
+      } catch {
+        return 403;
+      }
     }
-    const secure = webServer.protocol === "https:";
-    try {
-      return Boolean(auth.isAuthenticated(req, secure));
-    } catch {
-      return false;
+
+    if (typeof conn.requestRejection === "function") {
+      try {
+        const status = conn.requestRejection(req);
+        return typeof status === "number" ? status : null;
+      } catch {
+        return 403;
+      }
     }
+
+    const auth = conn.browserAuth;
+    if (auth && typeof auth.isAuthenticated === "function") {
+      const secure = webServer.protocol === "https:";
+      try {
+        return auth.isAuthenticated(req, secure) ? null : 401;
+      } catch {
+        return 401;
+      }
+    }
+
+    return 401;
   };
 
   const addRoute = (
@@ -147,6 +186,17 @@ export function registerTunnelRoutes(
   ): (() => void) => {
     const fullPath = `${API_PREFIX}${suffix}`;
     const wrapped = async (req: IncomingMessage, res: ServerResponse) => {
+      const rejection = checkRequestAdmission(req);
+      if (rejection !== null) {
+        sendJson(res, rejection, {
+          ok: false,
+          error:
+            rejection === 403
+              ? "Forbidden: request rejected by DSH host access check."
+              : "Unauthorized: tunnel endpoints require an authenticated DSH Web GUI session.",
+        });
+        return;
+      }
       try {
         await handler(req, res);
       } catch (err) {
@@ -170,13 +220,6 @@ export function registerTunnelRoutes(
   const requirePostAuth = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (req.method !== "POST") {
       sendJson(res, 405, { ok: false, error: "Method Not Allowed (use POST)" });
-      return false;
-    }
-    if (!checkMutationAuth(req)) {
-      sendJson(res, 401, {
-        ok: false,
-        error: "Unauthorized: tunnel control endpoints require an authenticated DSH Web GUI session.",
-      });
       return false;
     }
     return true;
