@@ -1,6 +1,6 @@
 {
   "name": "dsh-magpie-tunnel",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Zero-binary dual-engine Cloudflare Tunnel plugin for DeepSeek Harness: expose your local Magpie / OpenAI-compatible AI gateway over HTTPS via built-in Cloudflare Worker WS (~15 KB, free tier, zero external binary) or classic cloudflared to Cherry Studio, ChatBox, Cursor, Open WebUI, LobeChat, mobile dsh-go, and any device.",
   "license": "MIT",
   "author": "U-first",

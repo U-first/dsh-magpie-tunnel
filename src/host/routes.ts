@@ -102,12 +102,15 @@ function resolveConnectionService(
 ): ConnectionServiceLike | null {
   for (const candidate of [scoped, rootCtx]) {
     if (!candidate) continue;
-    if (candidate.connection) return candidate.connection;
     try {
-      const conn = candidate.get?.("connection") as ConnectionServiceLike | undefined;
-      if (conn) return conn;
+      if (typeof candidate.get === "function") {
+        const conn = candidate.get("connection") as ConnectionServiceLike | undefined;
+        if (conn) return conn;
+        continue;
+      }
+      if (candidate.connection) return candidate.connection;
     } catch {
-      // Optional service in standalone compositions.
+      // Optional service in standalone compositions or un-injected Cordis getter.
     }
   }
   return null;

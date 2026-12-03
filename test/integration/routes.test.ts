@@ -506,4 +506,64 @@ describe("HTTP API routes and browserAuth cookie guard", () => {
       },
     );
   });
+
+  it("prefers ctx.get('connection') so an un-injected Cordis .connection getter cannot throw 400", async () => {
+    const routes = new Map<
+      string,
+      (req: http.IncomingMessage, res: http.ServerResponse) => void | Promise<void>
+    >();
+    const cordisLikeScope: CordisScopeLike = {
+      webServer: {
+        protocol: "http:",
+        register(route) {
+          routes.set(route.path, route.handler);
+          return () => routes.delete(route.path);
+        },
+      },
+      get(name: string) {
+        if (name === "connection") {
+          return {
+            admit(req: http.IncomingMessage) {
+              if (req.headers.cookie === "dsh_ok=1") {
+                return { peer: { principal: { kind: "owner" } } };
+              }
+              return { rejection: 401 };
+            },
+          };
+        }
+        return undefined;
+      },
+      get connection(): never {
+        throw new Error("Service connection is not injected");
+      },
+    };
+
+    registerTunnelRoutes(cordisLikeScope, manager, cordisLikeScope);
+    const server = http.createServer((req, res) => {
+      const pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
+      const handler = routes.get(pathname);
+      if (!handler) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      void handler(req, res);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const addr = server.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    try {
+      const unauth = await fetch(`${baseUrl}/dsh-magpie-tunnel/state`);
+      expect(unauth.status).toBe(401);
+
+      const ok = await fetch(`${baseUrl}/dsh-magpie-tunnel/state`, {
+        headers: { cookie: "dsh_ok=1" },
+      });
+      expect(ok.status).toBe(200);
+      const body = (await ok.json()) as { cookieGateEnforced: boolean };
+      expect(body.cookieGateEnforced).toBe(true);
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
 });

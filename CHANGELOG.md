@@ -2,6 +2,11 @@
 
 All notable changes to `dsh-magpie-tunnel` are documented in this file.
 
+## [1.0.2] - 2026-12-03
+
+### Fixed
+- **Cordis 4.1 Optional `connection` Service Lookup (`src/host/routes.ts`)**: Prefer `ctx.get("connection")` inside `try/catch` before falling back to `.connection` in `resolveConnectionService`, preventing un-injected Cordis getter exceptions from causing `HTTP 400 Bad Request` on `/dsh-magpie-tunnel/*` routes after reload.
+
 ## [1.0.1] - 2026-12-03
 
 ### Fixed
